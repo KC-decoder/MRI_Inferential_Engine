@@ -58,3 +58,14 @@ mlartifacts/
 # DVC local cache
 .dvc/cache/
 .dvc/tmp/
+
+
+# Internal learning and development records
+docs/learn/
+docs/screenshots/
+docs/07-review-workflow.md
+docs/12-decisions.md
+docs/13-findings.md
+
+# Local benchmark work and generated results
+benchmarks/
