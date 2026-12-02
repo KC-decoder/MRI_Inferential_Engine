@@ -1,0 +1,56 @@
+# Alert on symptoms users feel. Evaluated by Prometheus; visible at /alerts and in Grafana.
+groups:
+  - name: mri-platform-health
+    rules:
+      - alert: ServiceProbeFailing
+        expr: probe_success == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: "Health probe failing: {{ $labels.instance }}"
+      - alert: ScrapeTargetDown
+        expr: up == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: "Prometheus cannot scrape {{ $labels.job }} ({{ $labels.instance }})"
+      - alert: ModelHasNoLiveWorker
+        expr: mri_workers_live == 0
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: "No live worker for {{ $labels.model_id }}: its jobs will wait"
+      - alert: DependencyDown
+        expr: mri_dependency_up == 0
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: "API cannot reach {{ $labels.dependency }}"
+      - alert: StaleActiveJobs
+        expr: mri_stale_active_jobs > 0
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "Active jobs without heartbeat (worker crashed?)"
+  - name: mri-platform-performance
+    rules:
+      - alert: QueueBacklog
+        expr: mri_jobs{status="QUEUED"} > 20
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $value }} jobs queued for >10 min: capacity below demand"
+      - alert: HighJobFailureRatio
+        expr: |
+          sum by (model_id) (rate(mri_worker_jobs_total{outcome!="ok"}[30m]))
+            / sum by (model_id) (rate(mri_worker_jobs_total[30m])) > 0.1
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.model_id }}: >10% of jobs failing"
+      - alert: GpuMemoryNearlyFull
+        expr: DCGM_FI_DEV_FB_USED / (DCGM_FI_DEV_FB_USED + DCGM_FI_DEV_FB_FREE) > 0.9
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "GPU {{ $labels.gpu }} memory >90%: OOM risk"

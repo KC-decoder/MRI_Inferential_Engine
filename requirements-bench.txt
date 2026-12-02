@@ -1,0 +1,11 @@
+# Optional host-only tools: data download, ONNX/TensorRT feasibility, OHIF screenshots, profiling.
+# Not installed in the platform image.
+idc-index==0.13.5
+onnx==1.23.2
+onnxruntime-gpu==1.32.0
+playwright==1.65.2
+py-spy==0.4.4
+remotezip==0.12.6
+tensorrt-cu12==10.16.1.11
+tensorrt-cu12-bindings==10.16.1.11
+tensorrt-cu12-libs==10.16.1.11

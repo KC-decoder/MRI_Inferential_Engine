@@ -1,0 +1,9 @@
+.venv
+data
+artifacts
+third_party
+.git
+.env
+.image.env
+**/__pycache__
+.pytest_cache

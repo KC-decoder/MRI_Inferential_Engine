@@ -1,0 +1,8 @@
+{
+  "TotalSegmentator": {"repo": "https://github.com/wasserth/TotalSegmentator", "commit_inspected": "88060518cc3d556fbcf1894d05f1d1e65de52277", "pypi": "2.18.0", "license": "Apache-2.0"},
+  "MONAI": {"pypi": "1.6.2", "license": "Apache-2.0"},
+  "model-zoo": {"repo": "https://github.com/Project-MONAI/model-zoo", "commit_inspected": "c1f50fb80be8a6274fa7de956bb742faab1a833d"},
+  "brats_mri_segmentation": {"source": "https://huggingface.co/MONAI/brats_mri_segmentation", "hf_revision": "370f7f9d062745fbac445e7fe6d6616d35df04ec", "bundle_version": "0.5.4", "model_pt_sha256": "860ccb3f1c21c99d0410ad8a1ac4ef6b8fab60cec0a503b0ba42675741a750ae", "license": "Apache-2.0"},
+  "orthanc": {"image": "orthancteam/orthanc:26.11.1"},
+  "ohif": {"image": "ohif/app:v3.13.16"}
+}

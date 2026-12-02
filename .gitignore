@@ -1,0 +1,60 @@
+.venv/
+__pycache__/
+*.pyc
+.env
+.image.env
+data/*
+!data/.gitkeep
+artifacts/*
+!artifacts/.gitkeep
+third_party/
+.pytest_cache/
+
+# macOS and editors
+.DS_Store
+.vscode/
+.idea/
+
+# Private development and agent material
+.codex/
+.agents/
+.claude/
+prompts/
+chat-history/
+transcripts/
+scratch/
+notes-private/
+docs/internal/
+
+# Additional secrets
+.env.*
+!.env.example
+*.pem
+*.key
+secrets/
+
+# Medical-image files outside data/
+*.nii
+*.nii.gz
+*.dcm
+
+# Generated model artifacts
+*.pt
+*.pth
+*.ckpt
+*.onnx
+*.engine
+
+# Local databases and logs
+*.db
+*.db-wal
+*.db-shm
+logs/
+
+# MLflow runtime artifacts
+mlruns/
+mlartifacts/
+
+# DVC local cache
+.dvc/cache/
+.dvc/tmp/

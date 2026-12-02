@@ -1,0 +1,16 @@
+# Prometheus blackbox exporter: external (black-box) health probes for every service.
+modules:
+  http_2xx:                      # healthy = HTTP 2xx within the timeout
+    prober: http
+    timeout: 5s
+    http:
+      preferred_ip_protocol: ip4
+  http_alive_auth:               # service answers, auth required (Orthanc without credentials -> 401)
+    prober: http
+    timeout: 5s
+    http:
+      preferred_ip_protocol: ip4
+      valid_status_codes: [200, 401]
+  tcp_connect:                   # port open (e.g. DICOM 4242)
+    prober: tcp
+    timeout: 5s

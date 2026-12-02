@@ -1,0 +1,32 @@
+# Versioned model configuration. Bump `config_version` whenever any field that
+# changes outputs is edited; it is recorded in provenance and the dedup key.
+config_version: "2026-11-30.2"
+
+models:
+  totalsegmentator_mri:
+    class: models.totalsegmentator.adapter:TotalSegmentatorMRI
+    device: "cuda:0"          # logical index inside the worker (see GPU mapping in docker-compose)
+    gpu: 0                    # physical GPU used by docker-compose / workers
+    mode: default             # default (1.5 mm, tasks 850+851) | fast (3 mm, 852) | fastest (6 mm, 853)
+    precision: fp16           # fp16 (nnU-Net autocast, upstream default) | fp32
+    deterministic: true       # cudnn deterministic, no autotune: bit-identical reruns (upstream autotunes)
+    tile_step_size: upstream  # nnU-Net sliding-window step; 'upstream' = TotalSegmentator's choice (0.8 for total_mr)
+    resample_threads: 4
+    surface_area: true
+    timeout_s: 900
+    max_retries: 1
+
+  monai_brats_mri:
+    class: models.brats.adapter:BratsSegResNet
+    device: "cuda:0"
+    gpu: 1
+    bundle_dir: ${WEIGHTS_DIR}/monai/brats_mri_segmentation
+    precision: fp16           # fp16 (bundle default amp=true) | fp32
+    deterministic: true
+    roi_size: [240, 240, 160]
+    overlap: 0.5
+    sw_batch_size: 1
+    resample_to_1mm: false    # bundle requires 1 mm; enable to resample + invert
+    surface_area: true
+    timeout_s: 300
+    max_retries: 1
