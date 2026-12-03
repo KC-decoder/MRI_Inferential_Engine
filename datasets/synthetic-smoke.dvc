@@ -1,0 +1,6 @@
+outs:
+- md5: 57dd7d433aab8daa2acbf5abb9f7b1ca.dir
+  size: 173
+  nfiles: 1
+  hash: md5
+  path: synthetic-smoke

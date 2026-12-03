@@ -1,0 +1,6 @@
+[core]
+    remote = local-s3
+['remote "local-s3"']
+    url = s3://dvc-data
+    endpointurl = http://127.0.0.1:9000
+    region = us-east-1

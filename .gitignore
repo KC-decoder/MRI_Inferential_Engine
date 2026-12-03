@@ -70,3 +70,4 @@ docs/13-findings.md
 
 # Local benchmark work and generated results
 benchmarks/
+.venv-mlops/

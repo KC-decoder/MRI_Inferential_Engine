@@ -50,6 +50,7 @@ services:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
       MLFLOW_S3_BUCKET: ${MLFLOW_S3_BUCKET}
+      DVC_S3_BUCKET: ${DVC_S3_BUCKET}
     entrypoint:
       - /bin/sh
       - -c
@@ -57,6 +58,7 @@ services:
       - |
         mcli alias set local http://minio:9000 "$${MINIO_ROOT_USER}" "$${MINIO_ROOT_PASSWORD}"
         mcli mb --ignore-existing "local/$${MLFLOW_S3_BUCKET}"
+        mcli mb --ignore-existing "local/$${DVC_S3_BUCKET}"
   mlflow:
     image: mri-mlflow:3.18.0
     restart: unless-stopped
