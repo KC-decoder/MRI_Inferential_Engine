@@ -1,0 +1,36 @@
+schema_version: "1.0"
+
+releases:
+  totalsegmentator_mri:
+    release_id: "totalsegmentator-mri-upstream-evaluation"
+    source_type: "upstream_pretrained"
+    lifecycle_state: "evaluation_only"
+    allowed_environments:
+      - development
+    mlflow_registered_model: null
+    mlflow_model_version: null
+    training_run_id: null
+    training_dataset_dvc: null
+    validation_dataset_dvc: null
+    approval:
+      status: "not_reviewed"
+      approved_by: null
+      approved_at: null
+      evidence_uri: null
+
+  monai_brats_mri:
+    release_id: "monai-brats-segresnet-upstream-evaluation"
+    source_type: "upstream_pretrained"
+    lifecycle_state: "evaluation_only"
+    allowed_environments:
+      - development
+    mlflow_registered_model: null
+    mlflow_model_version: null
+    training_run_id: null
+    training_dataset_dvc: null
+    validation_dataset_dvc: null
+    approval:
+      status: "not_reviewed"
+      approved_by: null
+      approved_at: null
+      evidence_uri: null

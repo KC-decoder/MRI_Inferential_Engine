@@ -23,6 +23,7 @@ import numpy as np
 
 from models.base import GPUOutOfMemory, ModelError
 from models.registry import config_hash, create_model, load_config
+from models.releases import load_release_config, model_release
 from services.common import db
 from services.common.logging_setup import setup_logging
 from services.common.orthanc import Orthanc
@@ -62,6 +63,8 @@ class Worker:
         self.poll_s = poll_s
         self.cfg = load_config()
         self.mcfg = self.cfg["models"][model_id]
+        self.release_cfg = load_release_config()
+        self.release = model_release(model_id, self.release_cfg)
         self.worker_id = f"{socket.gethostname()}:{os.getpid()}:{model_id}"
         self.c = db.connect()
         self.orthanc = Orthanc()
@@ -80,8 +83,15 @@ class Worker:
         self.weights = self.model.weight_checksums()
         self.describe = self.model.describe()
         self.gpu = gpu_info(self.device)
-        log.info(json.dumps({"event": "model_loaded", "model_id": self.model_id, "device": self.device,
-                             "load_s": round(load_s, 3), "warmup_s": round(warm_s, 3), "gpu": self.gpu.get("name")}))
+        log.info(json.dumps({
+            "event": "model_loaded",
+            "model_id": self.model_id,
+            "release_id": self.release["release_id"],
+            "device": self.device,
+            "load_s": round(load_s, 3),
+            "warmup_s": round(warm_s, 3),
+            "gpu": self.gpu.get("name"),
+        }))
         if start_http_server:
             M_UP.labels(self.model_id).set(1)
         db.worker_seen(self.c, self.worker_id, self.model_id, self.device,
@@ -194,6 +204,9 @@ class Worker:
             prov = self._provenance(job, refs, seg, result, timings, peak, started, warnings)
             (out_dir / "provenance.json").write_text(json.dumps(prov, indent=2, default=str))
             result["provenance"] = str(out_dir / "provenance.json")
+            result["provenance_sha256"] = sha256_file(
+                out_dir / "provenance.json"
+            )
             db.transition(self.c, job_id, "REVIEW_REQUIRED", "inference complete", result=result, provenance=prov,
                           warnings=warnings)
             db.add_review(self.c, job["study_id"], job_id, "PENDING_REVIEW", reviewer="system",
@@ -256,8 +269,12 @@ class Worker:
         for r in rows:
             r.update({"study_id": study.study_id, "job_id": job["job_id"], "model": self.model_id,
                       "model_version": version, "review_status": "PENDING_REVIEW"})
-        (out_dir / "measurements.json").write_text(json.dumps(rows, indent=2, default=float))
-        res["measurements"] = str(out_dir / "measurements.json")
+        measurements_path = out_dir / "measurements.json"
+        measurements_path.write_text(
+            json.dumps(rows, indent=2, default=float)
+        )
+        res["measurements"] = str(measurements_path)
+        res["measurements_sha256"] = sha256_file(measurements_path)
         res["label_names"] = {str(k): v for k, v in seg.label_names.items()}
         ref = seg.reference
         if ref.slice_files and job["params"].get("export_dicom_seg", True):
@@ -268,9 +285,15 @@ class Worker:
                                          algorithm_name=self.model_id, algorithm_version=version[:64],
                                          series_description=f"AI {self.model_id}"[:64])
             res["dicom_seg"] = info
+            res["dicom_seg_sha256"] = sha256_file(
+                out_dir / "seg.dcm"
+            )
             try:
                 sr = measurements_to_sr(out_dir / "seg.dcm", ref.slice_files, rows, out_dir / "sr.dcm", self.model_id, version)
                 res["dicom_sr"] = sr
+                res["dicom_sr_sha256"] = sha256_file(
+                    out_dir / "sr.dcm"
+                )
             except Exception as e:  # SR is best effort; SEG is the primary artifact
                 res["dicom_sr_error"] = str(e)[:500]
             if job["params"].get("push_to_orthanc", True):
@@ -281,12 +304,22 @@ class Worker:
     def _provenance(self, job, refs, seg, result, timings, peak, started, warnings):
         return {
             "job_id": job["job_id"], "attempt": job["attempts"], "worker_id": self.worker_id,
-            "inputs": refs, "model": self.describe, "model_weights_sha256": self.weights,
+            "inputs": refs, "model": self.describe, "model_weights_sha256": self.weights,"model_release": self.release,
             "model_config": self.mcfg, "model_config_hash": config_hash(self.model_id, self.cfg),
             "config_version": self.cfg["config_version"], "adapter_version": self.model.adapter_version,
             "job_params": job["params"], "output_geometry": {"shape": list(seg.labelmap.shape),
                                                              "affine": np.round(seg.affine, 6).tolist()},
             "segmentation_sha256": result["segmentation_sha256"],
+            "output_artifacts_sha256": {
+                key: result[key]
+                for key in (
+                    "segmentation_file_sha256",
+                    "measurements_sha256",
+                    "dicom_seg_sha256",
+                    "dicom_sr_sha256",
+                )
+                if key in result
+            },
             "measurement_algorithm_version": MEASUREMENT_ALGORITHM_VERSION,
             "environment": environment(), "gpu": self.gpu, "device": self.device,
             "peak_gpu_mem_bytes": int(peak), "timings_s": {k: round(v, 4) for k, v in timings.items()},
