@@ -29,6 +29,7 @@ docs/internal/
 # Additional secrets
 .env.*
 !.env.example
+!.env.mlops.example
 *.pem
 *.key
 secrets/
