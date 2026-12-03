@@ -31,6 +31,7 @@ from services.common.orthanc import Orthanc
 from services.ingestion.volume import (GeometryError, group_series, identify_sequence, load_nifti, sha256_array,
                                        sha256_file)
 from services.measurements.measure import MEASUREMENT_ALGORITHM_VERSION, measure_labelmap
+from services.common.mlflow_tracking import tracking_allows_promotion
 
 setup_logging()
 log = logging.getLogger("api")
@@ -381,6 +382,16 @@ async def review(job_id: str = Form(...), status: str = Form(...), reviewer: str
     j = db.get_job(conn, job_id)
     if not j or not j["result"]:
         _err(409, "NOT_READY", "job has no result to review")
+    if not tracking_allows_promotion(
+        j.get("provenance"),
+        status,
+        os.environ.get("MLFLOW_TRACKING_URI"),
+    ):
+        _err(
+            409,
+            "TRACKING_INCOMPLETE",
+            "output cannot be approved until experiment tracking is complete",
+        )
     if status == "CORRECTED" and corrected_segmentation is None and not corrected_seg_sop_uid:
         _err(422, "MASK_REQUIRED", "status CORRECTED requires corrected_segmentation or corrected_seg_sop_uid")
     seg_path = sha = meas = dseg = None

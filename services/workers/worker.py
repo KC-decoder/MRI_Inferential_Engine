@@ -26,6 +26,7 @@ from models.registry import config_hash, create_model, load_config
 from models.releases import load_release_config, model_release
 from services.common import db
 from services.common.logging_setup import setup_logging
+from services.common.mlflow_tracking import log_completed_inference
 from services.common.orthanc import Orthanc
 from services.common.provenance import environment, gpu_info, now_iso
 from services.ingestion.volume import (GeometryError, InputValidationError, Study, dicom_series_to_volume, load_nifti,
@@ -201,11 +202,34 @@ class Worker:
                 result = self._stage(job_id, "EXPORTING", timings, "export", self._export, job, study, seg, rows, out_dir)
             timings["end_to_end"] = time.time() - started
             peak = torch.cuda.max_memory_allocated(torch.device(self.device)) if torch.cuda.is_available() else 0
-            prov = self._provenance(job, refs, seg, result, timings, peak, started, warnings)
-            (out_dir / "provenance.json").write_text(json.dumps(prov, indent=2, default=str))
-            result["provenance"] = str(out_dir / "provenance.json")
+            prov = self._provenance(
+                job,
+                refs,
+                seg,
+                result,
+                timings,
+                peak,
+                started,
+                warnings,
+            )
+
+            provenance_path = out_dir / "provenance.json"
+            provenance_path.write_text(
+                json.dumps(prov, indent=2, default=str)
+            )
+
+            tracking_receipt = log_completed_inference(
+                prov,
+                out_dir,
+            )
+            prov["experiment_tracking"] = tracking_receipt
+
+            provenance_path.write_text(
+                json.dumps(prov, indent=2, default=str)
+            )
+            result["provenance"] = str(provenance_path)
             result["provenance_sha256"] = sha256_file(
-                out_dir / "provenance.json"
+                provenance_path
             )
             db.transition(self.c, job_id, "REVIEW_REQUIRED", "inference complete", result=result, provenance=prov,
                           warnings=warnings)
@@ -303,7 +327,7 @@ class Worker:
 
     def _provenance(self, job, refs, seg, result, timings, peak, started, warnings):
         return {
-            "job_id": job["job_id"], "attempt": job["attempts"], "worker_id": self.worker_id,
+            "job_id": job["job_id"],"model_id": self.model_id, "attempt": job["attempts"], "worker_id": self.worker_id,
             "inputs": refs, "model": self.describe, "model_weights_sha256": self.weights,"model_release": self.release,
             "model_config": self.mcfg, "model_config_hash": config_hash(self.model_id, self.cfg),
             "config_version": self.cfg["config_version"], "adapter_version": self.model.adapter_version,

@@ -78,6 +78,9 @@ services:
       NVIDIA_VISIBLE_DEVICES: ${TOTALSEG_GPU:-0}
       NVIDIA_DRIVER_CAPABILITIES: compute,utility
     shm_size: 4gb
+    networks:
+      - default
+      - inference-backplane
 
   worker-brats:
     <<: *app
@@ -89,6 +92,9 @@ services:
       NVIDIA_VISIBLE_DEVICES: ${BRATS_GPU:-1}
       NVIDIA_DRIVER_CAPABILITIES: compute,utility
     shm_size: 2gb
+    networks:
+      - default
+      - inference-backplane
 
   prometheus:
     image: prom/prometheus:v3.5.0
@@ -138,3 +144,7 @@ services:
 volumes:
   orthanc-db:
   grafana-data:
+networks:
+  inference-backplane:
+    external: true
+    name: mri-inference-backplane

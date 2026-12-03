@@ -166,6 +166,33 @@ def transition(c, job_id, status, message="", **fields):
         c.execute(f"UPDATE jobs SET {', '.join(sets)} WHERE job_id=?", (*vals, job_id))
         event(c, job_id, status, message)
 
+def update_job_evidence(
+    c,
+    job_id,
+    result,
+    provenance,
+    message="job evidence updated",
+):
+    """Update result/provenance without changing the job workflow state."""
+    with tx(c):
+        current = c.execute(
+            "SELECT status FROM jobs WHERE job_id=?",
+            (job_id,),
+        ).fetchone()
+        if current is None:
+            raise KeyError(f"job {job_id!r} not found")
+
+        c.execute(
+            "UPDATE jobs SET result=?, provenance=?, updated_at=? "
+            "WHERE job_id=?",
+            (
+                json.dumps(result),
+                json.dumps(provenance),
+                time.time(),
+                job_id,
+            ),
+        )
+        event(c, job_id, current["status"], message)
 
 def heartbeat(c, job_id):
     c.execute("UPDATE jobs SET heartbeat_at=? WHERE job_id=?", (time.time(), job_id))
