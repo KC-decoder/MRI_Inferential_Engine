@@ -13,9 +13,8 @@ COPY mlops/tracking/requirements.lock.txt /app/requirements-tracking.lock.txt
 # torch/torchvision CUDA 12.8 wheels (required for Blackwell sm_120), then the exact locked set.
 RUN uv pip install --no-cache --index-url https://download.pytorch.org/whl/cu128 torch==2.11.0 torchvision==0.26.0 \
  && grep -v -E '^(torch|torchvision|nvidia-|triton)' requirements.lock.txt > /tmp/req.txt \
- && uv pip install --no-cache -r /tmp/req.txt
-&& uv pip install --no-cache -r /tmp/req.txt \
-&& uv pip install --no-cache -r /app/requirements-tracking.lock.txt
+ && uv pip install --no-cache -r /tmp/req.txt \
+ && uv pip install --no-cache -r /app/requirements-tracking.lock.txt
 
 COPY models /app/models
 COPY services /app/services
