@@ -1,0 +1,6 @@
+outs:
+- md5: 47a72624c29fed8f9748bb313d71edb7.dir
+  size: 40537506
+  nfiles: 16
+  hash: md5
+  path: brats-smoke
