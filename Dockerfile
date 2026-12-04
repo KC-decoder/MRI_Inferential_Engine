@@ -21,7 +21,6 @@ COPY services /app/services
 COPY configs /app/configs
 COPY scripts /app/scripts
 COPY tests /app/tests
-COPY benchmarks /app/benchmarks
 
 ARG PLATFORM_GIT_COMMIT=unknown
 ENV PLATFORM_GIT_COMMIT=${PLATFORM_GIT_COMMIT} PYTHONPATH=/app \
