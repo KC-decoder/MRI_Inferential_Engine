@@ -272,9 +272,31 @@ def _ingest_dicom(paths, study_id):
 
 
 # ------------------------------------------------------------------------------- jobs
+class DatasetEvidence(BaseModel):
+    dataset_id: str
+    dvc_file: str
+    dvc_hash: str = Field(
+        ...,
+        pattern=r"^[0-9a-f]{32}\.dir$",
+    )
+    git_commit: str = Field(
+        ...,
+        pattern=r"^[0-9a-f]{40}$",
+    )
+    manifest_sha256: str = Field(
+        ...,
+        pattern=r"^[0-9a-f]{64}$",
+    )
+    verification_status: str = Field(
+        "client_declared",
+        pattern=r"^client_declared$",
+    )
+
+
 class JobRequest(BaseModel):
     study_id: str
     model_id: str
+    dataset_evidence: Optional[DatasetEvidence] = None
     series_uids: Optional[list[str]] = None
     sequence_map: Optional[dict[str, str]] = Field(None, description="DICOM series_uid -> sequence name (BraTS)")
     export_dicom_seg: bool = True
