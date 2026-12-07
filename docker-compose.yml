@@ -96,6 +96,29 @@ services:
       - default
       - inference-backplane
 
+  validation-worker:
+    image: mri-platform:${PLATFORM_IMAGE_TAG:-dev}
+    env_file: .env
+    command: ["python", "-m", "services.workers.validation_worker"]
+    environment:
+      DATA_DIR: /data
+      ARTIFACTS_DIR: /artifacts
+      VALIDATION_DATA_DIR: /validation-data
+      VALIDATION_METRICS_PORT: "9102"
+    volumes:
+      - ${DATA_PATH:-./data}:/data
+      - ${ARTIFACTS_PATH:-./artifacts}:/artifacts
+      - ${VALIDATION_DATA_PATH:-./datasets/brats-smoke}:/validation-data:ro
+    networks:
+      - default
+      - inference-backplane
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:9102/metrics >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    restart: unless-stopped
+
   prometheus:
     image: prom/prometheus:v3.5.0
     profiles: ["monitoring"]
@@ -113,6 +136,34 @@ services:
     environment:
       NVIDIA_VISIBLE_DEVICES: all
     cap_add: [SYS_ADMIN]
+    restart: unless-stopped
+
+  node-exporter:
+    image: quay.io/prometheus/node-exporter:v1.13.1
+    profiles: ["monitoring"]
+    command:
+      - --path.rootfs=/host
+      - --collector.filesystem.mount-points-exclude=^/(dev|proc|sys|var/lib/docker/.+|var/lib/kubelet/.+)($|/)
+    pid: host
+    volumes:
+      - /:/host:ro,rslave
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+
+  cadvisor:
+    image: ghcr.io/google/cadvisor:v0.61.1
+    profiles: ["monitoring"]
+    privileged: true
+    devices:
+      - /dev/kmsg:/dev/kmsg
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker:/var/lib/docker:ro
+      - /dev/disk:/dev/disk:ro
     restart: unless-stopped
 
   blackbox-exporter:
