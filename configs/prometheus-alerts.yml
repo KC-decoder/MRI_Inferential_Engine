@@ -109,7 +109,7 @@ groups:
   - name: mri-container-capacity
     rules:
       - alert: ContainerMemoryNearLimit
-        expr: container_memory_working_set_bytes{name!=""} / container_spec_memory_limit_bytes{name!=""} > 0.90 and container_spec_memory_limit_bytes{name!=""} < 1e15
+        expr: (container_memory_working_set_bytes{name!=""} / container_spec_memory_limit_bytes{name!=""} > 0.90) and (container_spec_memory_limit_bytes{name!=""} > 0) and (container_spec_memory_limit_bytes{name!=""} < 1e15)
         for: 10m
         labels: {severity: warning}
         annotations:
