@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Governed MRI inference and research validation workspace">
+  <title>MRI Evidence Workspace</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="MRI Evidence Workspace home">
+      <span class="brand-mark" aria-hidden="true">M</span>
+      <span><strong>MRI Evidence</strong><small>Research workspace</small></span>
+    </a>
+    <div class="environment"><span class="status-dot"></span> Development environment</div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div>
+        <p class="eyebrow">Traceable inference</p>
+        <h1>From MRI volumes to review-ready evidence.</h1>
+        <p class="lede">Submit compatible research images, follow every pipeline stage, and inspect measurements, validation, and provenance in one place.</p>
+      </div>
+      <div class="research-notice" role="note">
+        <strong>Research use only</strong>
+        <span>Not a clinically validated diagnostic device. Model outputs require qualified human review.</span>
+      </div>
+    </section>
+
+    <nav class="steps" aria-label="Workflow">
+      <button class="step active" data-view="submit"><span>1</span> Submit</button>
+      <button class="step" data-view="progress" disabled><span>2</span> Progress</button>
+      <button class="step" data-view="results" disabled><span>3</span> Evidence</button>
+    </nav>
+
+    <section id="submit-view" class="view active">
+      <div class="section-heading">
+        <div><p class="eyebrow">New analysis</p><h2>Select an inference workflow</h2></div>
+        <p>Compatibility is explicit; the platform does not infer clinical intent.</p>
+      </div>
+
+      <div class="workflow-grid" role="radiogroup" aria-label="Inference workflow">
+        <label class="workflow-card selected">
+          <input type="radio" name="workflow" value="brats" checked>
+          <span class="model-tag">4-volume NIfTI</span>
+          <strong>BraTS brain tumor segmentation</strong>
+          <span>T1, post-contrast T1, T2 and FLAIR volumes on the same grid.</span>
+          <small>Model: monai_brats_mri</small>
+        </label>
+        <label class="workflow-card">
+          <input type="radio" name="workflow" value="totalseg">
+          <span class="model-tag">3D MRI</span>
+          <strong>TotalSegmentator MRI</strong>
+          <span>One 3D NIfTI volume or one DICOM series/ZIP.</span>
+          <small>Model: totalsegmentator_mri</small>
+        </label>
+      </div>
+
+      <form id="upload-form" class="panel upload-panel">
+        <div id="brats-inputs">
+          <div class="panel-title"><div><h3>BraTS input volumes</h3><p>All four sequences are required.</p></div><span class="requirement">Same subject · same grid</span></div>
+          <div class="file-grid">
+            <label class="file-field"><span>T1</span><input type="file" data-sequence="T1" accept=".nii,.nii.gz"><small>Pre-contrast anatomy</small></label>
+            <label class="file-field"><span>T1c</span><input type="file" data-sequence="T1c" accept=".nii,.nii.gz"><small>Post-contrast anatomy</small></label>
+            <label class="file-field"><span>T2</span><input type="file" data-sequence="T2" accept=".nii,.nii.gz"><small>Fluid-sensitive anatomy</small></label>
+            <label class="file-field"><span>FLAIR</span><input type="file" data-sequence="FLAIR" accept=".nii,.nii.gz"><small>Edema-sensitive anatomy</small></label>
+          </div>
+        </div>
+
+        <div id="totalseg-inputs" hidden>
+          <div class="panel-title"><div><h3>TotalSegmentator input</h3><p>Select one NIfTI, multiple DICOM instances, or one DICOM ZIP.</p></div><span class="requirement">One 3D MRI study</span></div>
+          <label class="drop-field"><input id="totalseg-files" type="file" accept=".nii,.nii.gz,.dcm,.zip,application/dicom" multiple><strong>Choose MRI files</strong><span>NIfTI, DICOM instances, or ZIP</span></label>
+        </div>
+
+        <div class="submission-options">
+          <label><input id="force-run" type="checkbox"> Run again even if an identical job exists</label>
+          <button id="submit-button" class="primary" type="submit">Upload and start inference</button>
+        </div>
+        <div id="form-error" class="message error" role="alert" hidden></div>
+      </form>
+
+      <div class="panel existing-job">
+        <div><h3>Open existing evidence</h3><p>Load a prior inference job without uploading again.</p></div>
+        <form id="existing-form"><label><span>Job ID</span><input id="existing-job-id" type="text" placeholder="e.g. 82500a9e841f4f1dacb784bdbc1e17d5" autocomplete="off"></label><button class="secondary" type="submit">Open job</button></form>
+      </div>
+    </section>
+
+    <section id="progress-view" class="view">
+      <div class="section-heading"><div><p class="eyebrow">Live pipeline</p><h2 id="progress-title">Inference in progress</h2></div><span id="job-status" class="status-pill">QUEUED</span></div>
+      <div class="panel">
+        <div class="job-meta"><span>Job <code id="job-id">—</code></span><span>Study <code id="study-id">—</code></span><span>Model <code id="model-id">—</code></span></div>
+        <ol id="pipeline" class="pipeline"></ol>
+        <div id="job-message" class="message" aria-live="polite">Waiting for a worker to claim this job.</div>
+        <button id="cancel-job" class="danger" type="button">Cancel job</button>
+      </div>
+    </section>
+
+    <section id="results-view" class="view">
+      <div class="section-heading"><div><p class="eyebrow">Evidence package</p><h2>Inference results</h2></div><div class="heading-actions"><span id="review-status" class="status-pill neutral">Review pending</span><button id="new-analysis" class="secondary" type="button">New analysis</button></div></div>
+
+      <div class="summary-grid">
+        <article class="panel summary-card"><span>Model</span><strong id="result-model">—</strong><small id="result-release">—</small></article>
+        <article class="panel summary-card"><span>End-to-end time</span><strong id="result-duration">—</strong><small>Recorded by the worker</small></article>
+        <article class="panel summary-card"><span>Validation</span><strong id="validation-status">—</strong><small id="validation-caption">Checking evidence</small></article>
+        <article class="panel summary-card"><span>Tracking</span><strong id="tracking-status">—</strong><small id="tracking-caption">MLflow evidence</small></article>
+      </div>
+
+      <div class="two-column">
+        <article class="panel"><div class="panel-title"><div><h3>Measurements</h3><p>Model-produced quantitative output.</p></div></div><div class="table-wrap"><table><thead><tr><th>Structure</th><th>Volume</th><th>Voxels</th><th>Largest component</th></tr></thead><tbody id="measurements-body"></tbody></table></div></article>
+        <article class="panel"><div class="panel-title"><div><h3>Automatic validation</h3><p>Engineering evidence, separate from clinical review.</p></div></div><div id="validation-content" class="empty-state">Waiting for validation information.</div></article>
+      </div>
+
+      <article class="panel"><div class="panel-title"><div><h3>Governance and provenance</h3><p>Identifiers needed to reproduce this output.</p></div></div><dl id="provenance-grid" class="evidence-grid"></dl><div id="dataset-notice" class="message info"></div></article>
+
+      <article class="panel"><div class="panel-title"><div><h3>Download evidence</h3><p>Artifacts remain checksummed and linked to this job.</p></div></div><div id="downloads" class="download-grid"></div></article>
+
+      <details class="panel raw-evidence"><summary>Raw evidence record</summary><pre id="raw-evidence"></pre></details>
+    </section>
+  </main>
+
+  <footer><span>MRI Inference &amp; Review Platform</span><span>Human review remains the release boundary.</span></footer>
+  <script src="/static/app.js" defer></script>
+</body>
+</html>

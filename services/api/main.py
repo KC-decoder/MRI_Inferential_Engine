@@ -22,6 +22,7 @@ import nibabel as nib
 import numpy as np
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from models.registry import config_hash, list_models, load_config
@@ -37,8 +38,10 @@ setup_logging()
 log = logging.getLogger("api")
 DATA = Path(os.environ.get("DATA_DIR", "data"))
 ARTIFACTS = Path(os.environ.get("ARTIFACTS_DIR", "artifacts"))
+STATIC = Path(__file__).parent / "static"
 app = FastAPI(title="MRI Inference & Review Platform", version="0.1.0",
               description="Research platform – NOT a clinically validated diagnostic device.")
+app.mount("/static", StaticFiles(directory=STATIC), name="static")
 conn = db.connect()
 orthanc = Orthanc()
 
@@ -94,6 +97,11 @@ async def access_log(request: Request, call_next):
 
 def _err(status, code, message):
     raise HTTPException(status_code=status, detail={"code": code, "message": message})
+
+
+@app.get("/", include_in_schema=False)
+def user_interface():
+    return FileResponse(STATIC / "index.html")
 
 
 # ------------------------------------------------------------------------------- health
@@ -328,6 +336,50 @@ def _job_view(j):
                               "updated_at", "started_at", "finished_at", "error", "warnings", "params", "cancel_requested")}
 
 
+def _validation_result_view(result):
+    """Return governed evidence without exposing server filesystem paths."""
+    if not result:
+        return None
+    allowed = (
+        "schema_version",
+        "created_at",
+        "job_id",
+        "dataset_id",
+        "subject",
+        "checksums",
+        "evaluator_git_commit",
+        "source_inference_run_id",
+        "clinical_review_status",
+        "label_mapping",
+        "metrics",
+        "integration_gate",
+        "experiment_tracking",
+    )
+    return {key: result[key] for key in allowed if key in result}
+
+
+def _validation_view(validation_job):
+    fields = (
+        "validation_job_id",
+        "inference_job_id",
+        "status",
+        "attempts",
+        "max_attempts",
+        "created_at",
+        "updated_at",
+        "started_at",
+        "finished_at",
+        "error",
+    )
+    view = {key: validation_job[key] for key in fields}
+    view["result"] = _validation_result_view(validation_job.get("result"))
+    view["events"] = db.validation_events(
+        conn,
+        validation_job["validation_job_id"],
+    )
+    return view
+
+
 @app.get("/inference/jobs")
 def jobs(study_id: Optional[str] = None):
     return [_job_view(j) for j in db.list_jobs(conn, study_id)]
@@ -343,6 +395,20 @@ def job(job_id: str):
     if j["provenance"]:
         v["timings_s"] = j["provenance"].get("timings_s")
     return v
+
+
+@app.get("/inference/jobs/{job_id}/validation")
+def validation(job_id: str):
+    if not db.get_job(conn, job_id):
+        _err(404, "NOT_FOUND", "job not found")
+    validation_job = db.validation_job_for_inference(conn, job_id)
+    if validation_job is None:
+        return {
+            "available": False,
+            "inference_job_id": job_id,
+            "reason": "no_registered_reference",
+        }
+    return {"available": True, **_validation_view(validation_job)}
 
 
 @app.get("/inference/jobs/{job_id}/results")
