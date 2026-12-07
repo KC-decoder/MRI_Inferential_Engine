@@ -231,6 +231,16 @@ function evidenceItem(label, value) {
   return `<div><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value || "Not recorded")}</dd></div>`;
 }
 
+function gpuEvidence(gpu) {
+  if (!gpu) return null;
+  if (typeof gpu !== "object") return gpu;
+  return [
+    gpu.name,
+    gpu.compute_capability ? `sm_${String(gpu.compute_capability).replace(".", "")}` : null,
+    gpu.total_memory_gib == null ? null : `${formatNumber(gpu.total_memory_gib, 2)} GiB`,
+  ].filter(Boolean).join(" · ");
+}
+
 function renderProvenance(results) {
   const provenance = results.provenance || {};
   const release = provenance.model_release || {};
@@ -251,7 +261,7 @@ function renderProvenance(results) {
     evidenceItem("Platform Git commit", environment.platform_git_commit),
     evidenceItem("Container image", environment.container_image),
     evidenceItem("Container image ID", environment.container_image_id),
-    evidenceItem("GPU", provenance.gpu),
+    evidenceItem("GPU", gpuEvidence(provenance.gpu)),
     evidenceItem("Segmentation array SHA-256", provenance.segmentation_sha256),
     evidenceItem("Dataset", dataset.dataset_id),
     evidenceItem("DVC hash", dataset.dvc_hash),
