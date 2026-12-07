@@ -45,6 +45,44 @@ class JobTimeout(Exception):
     pass
 
 
+def enqueue_validation_safely(connection, job_id):
+    """Best-effort validation enqueue that cannot invalidate inference."""
+    try:
+        validation_job, duplicate = db.enqueue_validation_for_inference(
+            connection,
+            job_id,
+        )
+    except Exception as exc:  # inference is already complete
+        log.exception(json.dumps({
+            "event": "validation_enqueue_failed",
+            "job_id": job_id,
+            "error_type": type(exc).__name__,
+            "error": str(exc)[:500],
+        }))
+        try:
+            db.event(
+                connection,
+                job_id,
+                "REVIEW_REQUIRED",
+                f"validation enqueue failed: {type(exc).__name__}",
+            )
+        except Exception:  # preserve successful inference even if audit fails
+            log.exception(json.dumps({
+                "event": "validation_enqueue_audit_failed",
+                "job_id": job_id,
+            }))
+        return None
+
+    if validation_job is not None:
+        log.info(json.dumps({
+            "event": "validation_enqueued",
+            "job_id": job_id,
+            "validation_job_id": validation_job["validation_job_id"],
+            "duplicate": duplicate,
+        }))
+    return validation_job
+
+
 try:
     from prometheus_client import Counter, Gauge, Histogram, start_http_server
 
@@ -236,6 +274,7 @@ class Worker:
             db.add_review(self.c, job["study_id"], job_id, "PENDING_REVIEW", reviewer="system",
                           comment="model output awaiting human review",
                           segmentation_path=result["nifti"], segmentation_sha256=result["segmentation_sha256"])
+            enqueue_validation_safely(self.c, job_id)
             if start_http_server:
                 M_JOBS.labels(self.model_id, "ok").inc()
                 M_GPU.labels(self.model_id).set(peak)

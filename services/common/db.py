@@ -20,7 +20,398 @@ ACTIVE_STATES = ["VALIDATING", "PREPROCESSING", "INFERENCING", "POSTPROCESSING",
 TERMINAL_STATES = ["REVIEW_REQUIRED", "COMPLETED", "FAILED", "CANCELLED"]
 REVIEW_STATES = ["PENDING_REVIEW", "APPROVED", "CORRECTION_REQUIRED", "CORRECTED", "REJECTED"]
 
+
+
+
+# ---------------------------------------------------------------- validation
+def register_evaluation_case(
+    c,
+    study_id,
+    dataset_id,
+    subject,
+    reference_path,
+    reference_file_sha256,
+    reference_array_sha256,
+    evaluator_git_commit,
+):
+    """Register one immutable active evaluation reference for a study."""
+
+    values = {
+        "study_id": study_id,
+        "dataset_id": dataset_id,
+        "subject": subject,
+        "reference_path": reference_path,
+        "reference_file_sha256": reference_file_sha256,
+        "reference_array_sha256": reference_array_sha256,
+        "evaluator_git_commit": evaluator_git_commit,
+    }
+
+    with tx(c):
+        existing = c.execute(
+            "SELECT * FROM evaluation_cases "
+            "WHERE study_id=? AND active=1",
+            (study_id,),
+        ).fetchone()
+
+        if existing is not None:
+            existing_data = dict(existing)
+            conflicts = {
+                key: (existing_data[key], value)
+                for key, value in values.items()
+                if existing_data[key] != value
+            }
+            if conflicts:
+                raise ValueError(
+                    f"active evaluation case conflict for "
+                    f"study {study_id}: {conflicts}"
+                )
+            return _row(existing), True
+
+        now = time.time()
+        evaluation_case_id = uuid.uuid4().hex
+        c.execute(
+            "INSERT INTO evaluation_cases("
+            "evaluation_case_id, study_id, dataset_id, subject, "
+            "reference_path, reference_file_sha256, "
+            "reference_array_sha256, evaluator_git_commit, "
+            "active, created_at, updated_at"
+            ") VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                evaluation_case_id,
+                study_id,
+                dataset_id,
+                subject,
+                reference_path,
+                reference_file_sha256,
+                reference_array_sha256,
+                evaluator_git_commit,
+                1,
+                now,
+                now,
+            ),
+        )
+
+    return get_evaluation_case(c, evaluation_case_id), False
+
+
+def get_evaluation_case(c, evaluation_case_id):
+    return _row(
+        c.execute(
+            "SELECT * FROM evaluation_cases "
+            "WHERE evaluation_case_id=?",
+            (evaluation_case_id,),
+        ).fetchone()
+    )
+
+
+def active_evaluation_case(c, study_id):
+    return _row(
+        c.execute(
+            "SELECT * FROM evaluation_cases "
+            "WHERE study_id=? AND active=1",
+            (study_id,),
+        ).fetchone()
+    )
+
+
+def validation_event(
+    c,
+    validation_job_id,
+    status,
+    message="",
+):
+    c.execute(
+        "INSERT INTO validation_job_events("
+        "validation_job_id, ts, status, message"
+        ") VALUES (?,?,?,?)",
+        (validation_job_id, time.time(), status, message),
+    )
+
+
+def enqueue_validation_for_inference(c, inference_job_id):
+    """Create at most one validation job for an eligible inference job."""
+
+    with tx(c):
+        inference = c.execute(
+            "SELECT job_id, study_id, status FROM jobs WHERE job_id=?",
+            (inference_job_id,),
+        ).fetchone()
+        if inference is None:
+            raise KeyError(f"inference job {inference_job_id!r} not found")
+        if inference["status"] not in {"REVIEW_REQUIRED", "COMPLETED"}:
+            raise ValueError(
+                f"inference job {inference_job_id} is not immutable: "
+                f"{inference['status']}"
+            )
+
+        evaluation_case = c.execute(
+            "SELECT evaluation_case_id FROM evaluation_cases "
+            "WHERE study_id=? AND active=1",
+            (inference["study_id"],),
+        ).fetchone()
+        if evaluation_case is None:
+            return None, False
+
+        existing = c.execute(
+            "SELECT * FROM validation_jobs WHERE inference_job_id=?",
+            (inference_job_id,),
+        ).fetchone()
+        if existing is not None:
+            return _row(existing), True
+
+        now = time.time()
+        validation_job_id = uuid.uuid4().hex
+        c.execute(
+            "INSERT INTO validation_jobs("
+            "validation_job_id, evaluation_case_id, inference_job_id, "
+            "status, attempts, max_attempts, created_at, updated_at"
+            ") VALUES (?,?,?,?,?,?,?,?)",
+            (
+                validation_job_id,
+                evaluation_case["evaluation_case_id"],
+                inference_job_id,
+                "QUEUED",
+                0,
+                2,
+                now,
+                now,
+            ),
+        )
+        validation_event(
+            c,
+            validation_job_id,
+            "QUEUED",
+            "created after immutable inference",
+        )
+
+    return get_validation_job(c, validation_job_id), False
+
+
+def get_validation_job(c, validation_job_id):
+    return _row(
+        c.execute(
+            "SELECT * FROM validation_jobs "
+            "WHERE validation_job_id=?",
+            (validation_job_id,),
+        ).fetchone()
+    )
+
+
+def validation_job_for_inference(c, inference_job_id):
+    return _row(
+        c.execute(
+            "SELECT * FROM validation_jobs WHERE inference_job_id=?",
+            (inference_job_id,),
+        ).fetchone()
+    )
+
+
+def validation_events(c, validation_job_id):
+    return [
+        dict(row)
+        for row in c.execute(
+            "SELECT ts, status, message "
+            "FROM validation_job_events "
+            "WHERE validation_job_id=? ORDER BY id",
+            (validation_job_id,),
+        )
+    ]
+
+
+def claim_validation_job(c, worker_id):
+    with tx(c):
+        row = c.execute(
+            "SELECT validation_job_id FROM validation_jobs "
+            "WHERE status='QUEUED' "
+            "ORDER BY created_at LIMIT 1"
+        ).fetchone()
+        if row is None:
+            return None
+
+        now = time.time()
+        c.execute(
+            "UPDATE validation_jobs SET "
+            "status='VALIDATING', worker_id=?, attempts=attempts+1, "
+            "started_at=?, heartbeat_at=?, updated_at=?, error=NULL "
+            "WHERE validation_job_id=? AND status='QUEUED'",
+            (
+                worker_id,
+                now,
+                now,
+                now,
+                row["validation_job_id"],
+            ),
+        )
+        validation_event(
+            c,
+            row["validation_job_id"],
+            "VALIDATING",
+            f"claimed by {worker_id}",
+        )
+
+    return get_validation_job(c, row["validation_job_id"])
+
+
+def heartbeat_validation(c, validation_job_id):
+    """Refresh the lease for a validation job that is still running."""
+    now = time.time()
+    c.execute(
+        "UPDATE validation_jobs SET heartbeat_at=?, updated_at=? "
+        "WHERE validation_job_id=? AND status='VALIDATING'",
+        (now, now, validation_job_id),
+    )
+
+
+def recover_stale_validation_jobs(c, stale_after_s=90.0):
+    """Recover validation jobs abandoned by a stopped worker."""
+    cutoff = time.time() - stale_after_s
+    recovered = []
+
+    with tx(c):
+        rows = c.execute(
+            "SELECT * FROM validation_jobs "
+            "WHERE status='VALIDATING' AND heartbeat_at < ?",
+            (cutoff,),
+        ).fetchall()
+
+        for row in rows:
+            if row["attempts"] < row["max_attempts"]:
+                status = "QUEUED"
+                message = (
+                    f"requeued: validation worker {row['worker_id']} "
+                    "stopped heartbeating"
+                )
+                finished_at = None
+                error = row["error"]
+            else:
+                status = "FAILED"
+                message = "validation worker lost; max attempts reached"
+                finished_at = time.time()
+                error = json.dumps({
+                    "type": "WORKER_LOST",
+                    "message": message,
+                })
+
+            c.execute(
+                "UPDATE validation_jobs SET status=?, updated_at=?, "
+                "finished_at=?, heartbeat_at=NULL, worker_id=NULL, error=? "
+                "WHERE validation_job_id=? AND status='VALIDATING'",
+                (
+                    status,
+                    time.time(),
+                    finished_at,
+                    error,
+                    row["validation_job_id"],
+                ),
+            )
+            validation_event(
+                c,
+                row["validation_job_id"],
+                status,
+                message,
+            )
+            recovered.append((row["validation_job_id"], status))
+
+    return recovered
+
+
+def transition_validation(
+    c,
+    validation_job_id,
+    status,
+    message="",
+    **fields,
+):
+    assert status in VALIDATION_STATES, status
+
+    now = time.time()
+    sets = ["status=?", "updated_at=?"]
+    values = [status, now]
+
+    if status in VALIDATION_TERMINAL_STATES:
+        sets.append("finished_at=?")
+        values.append(now)
+
+    for key, value in fields.items():
+        sets.append(f"{key}=?")
+        values.append(
+            json.dumps(value)
+            if isinstance(value, (dict, list))
+            else value
+        )
+
+    with tx(c):
+        c.execute(
+            f"UPDATE validation_jobs SET {', '.join(sets)} "
+            "WHERE validation_job_id=?",
+            (*values, validation_job_id),
+        )
+        validation_event(
+            c,
+            validation_job_id,
+            status,
+            message,
+        )
+
+
+VALIDATION_STATES = [
+    "QUEUED",
+    "VALIDATING",
+    "PASSED",
+    "GATE_FAILED",
+    "TRACKING_FAILED",
+    "FAILED",
+]
+
+VALIDATION_TERMINAL_STATES = [
+    "PASSED",
+    "GATE_FAILED",
+    "TRACKING_FAILED",
+    "FAILED",
+]
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS evaluation_cases (
+  evaluation_case_id TEXT PRIMARY KEY,
+  study_id TEXT NOT NULL,
+  dataset_id TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  reference_path TEXT NOT NULL,
+  reference_file_sha256 TEXT NOT NULL,
+  reference_array_sha256 TEXT NOT NULL,
+  evaluator_git_commit TEXT NOT NULL,
+  active INTEGER NOT NULL DEFAULT 1,
+  created_at REAL NOT NULL,
+  updated_at REAL NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS evaluation_cases_active_study
+  ON evaluation_cases(study_id) WHERE active=1;
+
+CREATE TABLE IF NOT EXISTS validation_jobs (
+  validation_job_id TEXT PRIMARY KEY,
+  evaluation_case_id TEXT NOT NULL,
+  inference_job_id TEXT NOT NULL UNIQUE,
+  status TEXT NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  max_attempts INTEGER NOT NULL DEFAULT 2,
+  created_at REAL NOT NULL,
+  updated_at REAL NOT NULL,
+  started_at REAL,
+  finished_at REAL,
+  heartbeat_at REAL,
+  worker_id TEXT,
+  error TEXT,
+  result TEXT
+);
+CREATE INDEX IF NOT EXISTS validation_jobs_queue
+  ON validation_jobs(status, created_at);
+
+CREATE TABLE IF NOT EXISTS validation_job_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  validation_job_id TEXT NOT NULL,
+  ts REAL NOT NULL,
+  status TEXT NOT NULL,
+  message TEXT
+);
 CREATE TABLE IF NOT EXISTS studies (
   study_id TEXT PRIMARY KEY, study_uid TEXT, source_format TEXT NOT NULL, orthanc_study_id TEXT,
   series TEXT NOT NULL, created_at REAL NOT NULL, meta TEXT);
