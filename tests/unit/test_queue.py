@@ -61,3 +61,41 @@ def test_reviews_are_versioned(tmp_path):
     assert (r0["version"], r1["version"]) == (0, 1)
     assert r1["parent_review_id"] == r0["review_id"]
     assert len(db.list_reviews(c, "s")) == 2
+def test_update_job_evidence_preserves_status_and_adds_event(tmp_path):
+    c = db.connect(str(tmp_path / "jobs.db"))
+    db.add_study(c, "study-1", "nifti", [])
+    job, _ = db.create_job(
+        c,
+        "model-1",
+        "study-1",
+        {},
+        "dedup-1",
+        60,
+        1,
+    )
+    db.transition(c, job["job_id"], "REVIEW_REQUIRED")
+
+    result = {"nifti": "segmentation.nii.gz"}
+    provenance = {
+        "experiment_tracking": {
+            "status": "succeeded",
+            "run_id": "run-1",
+        }
+    }
+
+    db.update_job_evidence(
+        c,
+        job["job_id"],
+        result,
+        provenance,
+        message="experiment tracking reconciled",
+    )
+
+    updated = db.get_job(c, job["job_id"])
+    events = db.job_events(c, job["job_id"])
+
+    assert updated["status"] == "REVIEW_REQUIRED"
+    assert updated["result"] == result
+    assert updated["provenance"] == provenance
+    assert events[-1]["status"] == "REVIEW_REQUIRED"
+    assert events[-1]["message"] == "experiment tracking reconciled"

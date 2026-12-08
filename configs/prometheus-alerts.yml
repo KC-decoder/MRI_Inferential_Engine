@@ -54,3 +54,103 @@ groups:
         labels: {severity: warning}
         annotations:
           summary: "GPU {{ $labels.gpu }} memory >90%: OOM risk"
+      - alert: GpuTemperatureHigh
+        expr: DCGM_FI_DEV_GPU_TEMP > 80
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "GPU {{ $labels.gpu }} temperature is {{ $value }} C"
+      - alert: GpuUtilizationSaturated
+        expr: DCGM_FI_DEV_GPU_UTIL > 95
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: "GPU {{ $labels.gpu }} utilization has exceeded 95% for 15 minutes"
+
+  - name: mri-host-capacity
+    rules:
+      - alert: HostRootDiskHigh
+        expr: 100 * (1 - node_filesystem_avail_bytes{mountpoint="/",fstype!~"tmpfs|overlay|squashfs"} / node_filesystem_size_bytes{mountpoint="/",fstype!~"tmpfs|overlay|squashfs"}) > 85
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "Root filesystem is {{ $value | printf \"%.1f\" }}% full"
+      - alert: HostRootDiskCritical
+        expr: 100 * (1 - node_filesystem_avail_bytes{mountpoint="/",fstype!~"tmpfs|overlay|squashfs"} / node_filesystem_size_bytes{mountpoint="/",fstype!~"tmpfs|overlay|squashfs"}) > 92
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: "Root filesystem is critically full at {{ $value | printf \"%.1f\" }}%"
+      - alert: HostMemoryLow
+        expr: node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes < 0.10
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "Available host memory is below 10%"
+      - alert: HostSwapNearlyFull
+        expr: node_memory_SwapTotal_bytes > 0 and (1 - node_memory_SwapFree_bytes / node_memory_SwapTotal_bytes) > 0.90
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "Host swap usage is above 90%"
+      - alert: HostCpuSaturated
+        expr: 100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{mode="idle"}[5m]))) > 90
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: "Host CPU usage has exceeded 90% for 15 minutes"
+      - alert: HostLoadHigh
+        expr: node_load15 / count by (instance) (node_cpu_seconds_total{mode="idle"}) > 1.5
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: "15-minute load average is more than 1.5x the CPU count"
+
+  - name: mri-container-capacity
+    rules:
+      - alert: ContainerMemoryNearLimit
+        expr: (container_memory_working_set_bytes{name!=""} / container_spec_memory_limit_bytes{name!=""} > 0.90) and (container_spec_memory_limit_bytes{name!=""} > 0) and (container_spec_memory_limit_bytes{name!=""} < 1e15)
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "Container {{ $labels.name }} is using over 90% of its memory limit"
+      - alert: ContainerRestartLoop
+        expr: changes(container_start_time_seconds{name!=""}[15m]) > 2
+        labels: {severity: warning}
+        annotations:
+          summary: "Container {{ $labels.name }} restarted repeatedly in the last 15 minutes"
+
+  - name: mri-validation
+    rules:
+      - alert: ValidationWorkerUnavailable
+        expr: absent(mri_validation_worker_up) or mri_validation_worker_up == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: "Automatic validation worker is unavailable"
+      - alert: ValidationJobFailed
+        expr: increase(mri_validation_jobs_total{outcome="failed"}[15m]) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: "A validation job exhausted its retries and failed"
+      - alert: ValidationTrackingFailed
+        expr: increase(mri_validation_jobs_total{outcome="tracking_failed"}[15m]) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: "Validation evidence could not be attached to MLflow"
+      - alert: ValidationGateFailed
+        expr: increase(mri_validation_jobs_total{outcome="gate_failed"}[15m]) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: "A reference-based validation gate failed"
+      - alert: ValidationRecoveryOccurred
+        expr: increase(mri_validation_recoveries_total[15m]) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: "A stale validation job required crash recovery"
+      - alert: ValidationDurationHigh
+        expr: histogram_quantile(0.95, sum by (le) (rate(mri_validation_job_seconds_bucket[30m]))) > 60
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "Validation p95 duration has exceeded 60 seconds"

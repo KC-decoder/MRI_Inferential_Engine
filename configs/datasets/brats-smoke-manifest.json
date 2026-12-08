@@ -1,0 +1,112 @@
+{
+  "schema_version": "1.0",
+  "dataset_id": "msd-task01-brats-smoke-v1",
+  "source": {
+    "name": "Medical Segmentation Decathlon Task01_BrainTumour",
+    "archive_url": "https://msd-for-monai.s3-us-west-2.amazonaws.com/Task01_BrainTumour.tar",
+    "subjects": [
+      "BRATS_001",
+      "BRATS_002",
+      "BRATS_003"
+    ]
+  },
+  "preparation": {
+    "pipeline_git_commit": "518deaba377584dab18e9752f09879f091fe3bfc",
+    "split_script": "scripts/tools/split_msd_brats.py",
+    "channels": [
+      "T1c",
+      "T1",
+      "T2",
+      "FLAIR"
+    ],
+    "spacing_requirement_mm": [
+      1.0,
+      1.0,
+      1.0
+    ],
+    "reference_label_values": [
+      0,
+      1,
+      2,
+      3
+    ],
+    "note": "MSD reference labels require explicit remapping before comparison with adapter output labels 0,1,2,4."
+  },
+  "files": [
+    {
+      "path": "BRATS_001/FLAIR.nii.gz",
+      "size_bytes": 3097801,
+      "sha256": "62bd536930cc994ae40a0b6717a7b7cff2b9bd42f1968925d6249db060680dad"
+    },
+    {
+      "path": "BRATS_001/T1.nii.gz",
+      "size_bytes": 3013840,
+      "sha256": "de66b0160f86eca1ab80def2c83fbe920110a9a767ac9c146010abc854564e28"
+    },
+    {
+      "path": "BRATS_001/T1c.nii.gz",
+      "size_bytes": 3178655,
+      "sha256": "6706d06419dd6ce5c647624a6a1df1e3bbd5aeea90ffef4db5cba1cd4d4ddd1a"
+    },
+    {
+      "path": "BRATS_001/T2.nii.gz",
+      "size_bytes": 3212700,
+      "sha256": "a846621eece0d63005db5b480fcbc80126e6d1dd268c3279836251b76ef247fc"
+    },
+    {
+      "path": "BRATS_001/label_msd.nii.gz",
+      "size_bytes": 70824,
+      "sha256": "242b39de8ded419aa1887bd36ebc7d5309bda131b9743c386d3d7e0b0f617958"
+    },
+    {
+      "path": "BRATS_002/FLAIR.nii.gz",
+      "size_bytes": 3333354,
+      "sha256": "154253198dbd985e2b6bbf99eba4f9cf524402880dce0a679a669fb3d252d091"
+    },
+    {
+      "path": "BRATS_002/T1.nii.gz",
+      "size_bytes": 3229972,
+      "sha256": "d8e9a1e397e25ef14c4816454f2544fdf1be809cce3f7638276cdb102b749301"
+    },
+    {
+      "path": "BRATS_002/T1c.nii.gz",
+      "size_bytes": 3452916,
+      "sha256": "af8ad3003ff0062914710802f5093500da7c2c2487441751e2d620ffecd0119e"
+    },
+    {
+      "path": "BRATS_002/T2.nii.gz",
+      "size_bytes": 3442966,
+      "sha256": "12564b1839ddd60a992f62b6647d20be3d9c6b7701c264a8b88430db3bb4e594"
+    },
+    {
+      "path": "BRATS_002/label_msd.nii.gz",
+      "size_bytes": 58087,
+      "sha256": "66209b36a2a7a82007c58bea11ff48ed9fa1a9ccf08f33cae8911505cbac2c28"
+    },
+    {
+      "path": "BRATS_003/FLAIR.nii.gz",
+      "size_bytes": 3442255,
+      "sha256": "cab680c5e89e595429b7cb4dd06ddf4fb87e42e81ad4c3d10715f4c618a0427d"
+    },
+    {
+      "path": "BRATS_003/T1.nii.gz",
+      "size_bytes": 3537135,
+      "sha256": "171c764291ec06e7e9a0b0c7d6642ac55e54341c009cb037c8d7c88c3d9495a6"
+    },
+    {
+      "path": "BRATS_003/T1c.nii.gz",
+      "size_bytes": 3651759,
+      "sha256": "6009f6f213bdd334653fc22a43fccb4f68b922b7a04c4d1d44ed5e0924ce6365"
+    },
+    {
+      "path": "BRATS_003/T2.nii.gz",
+      "size_bytes": 3729330,
+      "sha256": "038c5dba5130b7770aae9b34a3477eeb125bb6d16196761627ade1da440c70db"
+    },
+    {
+      "path": "BRATS_003/label_msd.nii.gz",
+      "size_bytes": 82617,
+      "sha256": "95ab528db6ebb41ab8745a2664203050d400eec100a2da80d30b4e38d6cf1fa0"
+    }
+  ]
+}

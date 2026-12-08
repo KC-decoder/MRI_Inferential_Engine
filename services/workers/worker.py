@@ -23,8 +23,10 @@ import numpy as np
 
 from models.base import GPUOutOfMemory, ModelError
 from models.registry import config_hash, create_model, load_config
+from models.releases import load_release_config, model_release
 from services.common import db
 from services.common.logging_setup import setup_logging
+from services.common.mlflow_tracking import log_completed_inference
 from services.common.orthanc import Orthanc
 from services.common.provenance import environment, gpu_info, now_iso
 from services.ingestion.volume import (GeometryError, InputValidationError, Study, dicom_series_to_volume, load_nifti,
@@ -41,6 +43,44 @@ class Cancelled(Exception):
 
 class JobTimeout(Exception):
     pass
+
+
+def enqueue_validation_safely(connection, job_id):
+    """Best-effort validation enqueue that cannot invalidate inference."""
+    try:
+        validation_job, duplicate = db.enqueue_validation_for_inference(
+            connection,
+            job_id,
+        )
+    except Exception as exc:  # inference is already complete
+        log.exception(json.dumps({
+            "event": "validation_enqueue_failed",
+            "job_id": job_id,
+            "error_type": type(exc).__name__,
+            "error": str(exc)[:500],
+        }))
+        try:
+            db.event(
+                connection,
+                job_id,
+                "REVIEW_REQUIRED",
+                f"validation enqueue failed: {type(exc).__name__}",
+            )
+        except Exception:  # preserve successful inference even if audit fails
+            log.exception(json.dumps({
+                "event": "validation_enqueue_audit_failed",
+                "job_id": job_id,
+            }))
+        return None
+
+    if validation_job is not None:
+        log.info(json.dumps({
+            "event": "validation_enqueued",
+            "job_id": job_id,
+            "validation_job_id": validation_job["validation_job_id"],
+            "duplicate": duplicate,
+        }))
+    return validation_job
 
 
 try:
@@ -62,6 +102,8 @@ class Worker:
         self.poll_s = poll_s
         self.cfg = load_config()
         self.mcfg = self.cfg["models"][model_id]
+        self.release_cfg = load_release_config()
+        self.release = model_release(model_id, self.release_cfg)
         self.worker_id = f"{socket.gethostname()}:{os.getpid()}:{model_id}"
         self.c = db.connect()
         self.orthanc = Orthanc()
@@ -80,8 +122,15 @@ class Worker:
         self.weights = self.model.weight_checksums()
         self.describe = self.model.describe()
         self.gpu = gpu_info(self.device)
-        log.info(json.dumps({"event": "model_loaded", "model_id": self.model_id, "device": self.device,
-                             "load_s": round(load_s, 3), "warmup_s": round(warm_s, 3), "gpu": self.gpu.get("name")}))
+        log.info(json.dumps({
+            "event": "model_loaded",
+            "model_id": self.model_id,
+            "release_id": self.release["release_id"],
+            "device": self.device,
+            "load_s": round(load_s, 3),
+            "warmup_s": round(warm_s, 3),
+            "gpu": self.gpu.get("name"),
+        }))
         if start_http_server:
             M_UP.labels(self.model_id).set(1)
         db.worker_seen(self.c, self.worker_id, self.model_id, self.device,
@@ -191,14 +240,41 @@ class Worker:
                 result = self._stage(job_id, "EXPORTING", timings, "export", self._export, job, study, seg, rows, out_dir)
             timings["end_to_end"] = time.time() - started
             peak = torch.cuda.max_memory_allocated(torch.device(self.device)) if torch.cuda.is_available() else 0
-            prov = self._provenance(job, refs, seg, result, timings, peak, started, warnings)
-            (out_dir / "provenance.json").write_text(json.dumps(prov, indent=2, default=str))
-            result["provenance"] = str(out_dir / "provenance.json")
+            prov = self._provenance(
+                job,
+                refs,
+                seg,
+                result,
+                timings,
+                peak,
+                started,
+                warnings,
+            )
+
+            provenance_path = out_dir / "provenance.json"
+            provenance_path.write_text(
+                json.dumps(prov, indent=2, default=str)
+            )
+
+            tracking_receipt = log_completed_inference(
+                prov,
+                out_dir,
+            )
+            prov["experiment_tracking"] = tracking_receipt
+
+            provenance_path.write_text(
+                json.dumps(prov, indent=2, default=str)
+            )
+            result["provenance"] = str(provenance_path)
+            result["provenance_sha256"] = sha256_file(
+                provenance_path
+            )
             db.transition(self.c, job_id, "REVIEW_REQUIRED", "inference complete", result=result, provenance=prov,
                           warnings=warnings)
             db.add_review(self.c, job["study_id"], job_id, "PENDING_REVIEW", reviewer="system",
                           comment="model output awaiting human review",
                           segmentation_path=result["nifti"], segmentation_sha256=result["segmentation_sha256"])
+            enqueue_validation_safely(self.c, job_id)
             if start_http_server:
                 M_JOBS.labels(self.model_id, "ok").inc()
                 M_GPU.labels(self.model_id).set(peak)
@@ -256,8 +332,12 @@ class Worker:
         for r in rows:
             r.update({"study_id": study.study_id, "job_id": job["job_id"], "model": self.model_id,
                       "model_version": version, "review_status": "PENDING_REVIEW"})
-        (out_dir / "measurements.json").write_text(json.dumps(rows, indent=2, default=float))
-        res["measurements"] = str(out_dir / "measurements.json")
+        measurements_path = out_dir / "measurements.json"
+        measurements_path.write_text(
+            json.dumps(rows, indent=2, default=float)
+        )
+        res["measurements"] = str(measurements_path)
+        res["measurements_sha256"] = sha256_file(measurements_path)
         res["label_names"] = {str(k): v for k, v in seg.label_names.items()}
         ref = seg.reference
         if ref.slice_files and job["params"].get("export_dicom_seg", True):
@@ -268,9 +348,15 @@ class Worker:
                                          algorithm_name=self.model_id, algorithm_version=version[:64],
                                          series_description=f"AI {self.model_id}"[:64])
             res["dicom_seg"] = info
+            res["dicom_seg_sha256"] = sha256_file(
+                out_dir / "seg.dcm"
+            )
             try:
                 sr = measurements_to_sr(out_dir / "seg.dcm", ref.slice_files, rows, out_dir / "sr.dcm", self.model_id, version)
                 res["dicom_sr"] = sr
+                res["dicom_sr_sha256"] = sha256_file(
+                    out_dir / "sr.dcm"
+                )
             except Exception as e:  # SR is best effort; SEG is the primary artifact
                 res["dicom_sr_error"] = str(e)[:500]
             if job["params"].get("push_to_orthanc", True):
@@ -280,13 +366,23 @@ class Worker:
 
     def _provenance(self, job, refs, seg, result, timings, peak, started, warnings):
         return {
-            "job_id": job["job_id"], "attempt": job["attempts"], "worker_id": self.worker_id,
-            "inputs": refs, "model": self.describe, "model_weights_sha256": self.weights,
+            "job_id": job["job_id"],"model_id": self.model_id, "attempt": job["attempts"], "worker_id": self.worker_id,
+            "inputs": refs, "model": self.describe, "model_weights_sha256": self.weights,"model_release": self.release,
             "model_config": self.mcfg, "model_config_hash": config_hash(self.model_id, self.cfg),
             "config_version": self.cfg["config_version"], "adapter_version": self.model.adapter_version,
             "job_params": job["params"], "output_geometry": {"shape": list(seg.labelmap.shape),
                                                              "affine": np.round(seg.affine, 6).tolist()},
             "segmentation_sha256": result["segmentation_sha256"],
+            "output_artifacts_sha256": {
+                key: result[key]
+                for key in (
+                    "segmentation_file_sha256",
+                    "measurements_sha256",
+                    "dicom_seg_sha256",
+                    "dicom_sr_sha256",
+                )
+                if key in result
+            },
             "measurement_algorithm_version": MEASUREMENT_ALGORITHM_VERSION,
             "environment": environment(), "gpu": self.gpu, "device": self.device,
             "peak_gpu_mem_bytes": int(peak), "timings_s": {k: round(v, 4) for k, v in timings.items()},

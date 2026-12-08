@@ -1,0 +1,49 @@
+{
+  "schema_version": "1.0",
+  "datasets": [
+    {
+      "dataset_id": "msd-task01-brats-smoke-v1",
+      "dvc_file": "datasets/brats-smoke.dvc",
+      "dvc_hash": "47a72624c29fed8f9748bb313d71edb7.dir",
+      "git_commit": "db4bb70f336dd2aa032d789e23777ed99f2c2b89",
+      "manifest_path": "dataset_manifest.json",
+      "manifest_sha256": "fafef7ccae9f76d2646a0a6eb037ea604f0d60a0d780d8c4b2c940c28b79a208",
+      "evaluator_git_commit": "4874ef05a04ebe07310c9b54317ae86c36552211",
+      "subjects": {
+        "BRATS_001": {
+          "inputs": {
+            "FLAIR": "62bd536930cc994ae40a0b6717a7b7cff2b9bd42f1968925d6249db060680dad",
+            "T1": "de66b0160f86eca1ab80def2c83fbe920110a9a767ac9c146010abc854564e28",
+            "T1c": "6706d06419dd6ce5c647624a6a1df1e3bbd5aeea90ffef4db5cba1cd4d4ddd1a",
+            "T2": "a846621eece0d63005db5b480fcbc80126e6d1dd268c3279836251b76ef247fc"
+          },
+          "reference_path": "BRATS_001/label_msd.nii.gz",
+          "reference_file_sha256": "242b39de8ded419aa1887bd36ebc7d5309bda131b9743c386d3d7e0b0f617958",
+          "reference_array_sha256": "d514da06672d3aa571887da040fca5b83d58ae7d5fcce668439ae33c411edf90"
+        },
+        "BRATS_002": {
+          "inputs": {
+            "FLAIR": "154253198dbd985e2b6bbf99eba4f9cf524402880dce0a679a669fb3d252d091",
+            "T1": "d8e9a1e397e25ef14c4816454f2544fdf1be809cce3f7638276cdb102b749301",
+            "T1c": "af8ad3003ff0062914710802f5093500da7c2c2487441751e2d620ffecd0119e",
+            "T2": "12564b1839ddd60a992f62b6647d20be3d9c6b7701c264a8b88430db3bb4e594"
+          },
+          "reference_path": "BRATS_002/label_msd.nii.gz",
+          "reference_file_sha256": "66209b36a2a7a82007c58bea11ff48ed9fa1a9ccf08f33cae8911505cbac2c28",
+          "reference_array_sha256": "862d23b251fa7c8aabf804f1d5aa6faeb5c49480769aa76aa84e9bebbbfa269e"
+        },
+        "BRATS_003": {
+          "inputs": {
+            "FLAIR": "cab680c5e89e595429b7cb4dd06ddf4fb87e42e81ad4c3d10715f4c618a0427d",
+            "T1": "171c764291ec06e7e9a0b0c7d6642ac55e54341c009cb037c8d7c88c3d9495a6",
+            "T1c": "6009f6f213bdd334653fc22a43fccb4f68b922b7a04c4d1d44ed5e0924ce6365",
+            "T2": "038c5dba5130b7770aae9b34a3477eeb125bb6d16196761627ade1da440c70db"
+          },
+          "reference_path": "BRATS_003/label_msd.nii.gz",
+          "reference_file_sha256": "95ab528db6ebb41ab8745a2664203050d400eec100a2da80d30b4e38d6cf1fa0",
+          "reference_array_sha256": "760c408f9f549bae9fbebfd6d9d724f72b6c74330c37dafdf7a9221011f07518"
+        }
+      }
+    }
+  ]
+}

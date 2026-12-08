@@ -22,6 +22,7 @@ import nibabel as nib
 import numpy as np
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from models.registry import config_hash, list_models, load_config
@@ -31,13 +32,20 @@ from services.common.orthanc import Orthanc
 from services.ingestion.volume import (GeometryError, group_series, identify_sequence, load_nifti, sha256_array,
                                        sha256_file)
 from services.measurements.measure import MEASUREMENT_ALGORITHM_VERSION, measure_labelmap
+from services.common.mlflow_tracking import tracking_allows_promotion
+from services.common.governed_datasets import (
+    GovernedDatasetError,
+    recognize_governed_study,
+)
 
 setup_logging()
 log = logging.getLogger("api")
 DATA = Path(os.environ.get("DATA_DIR", "data"))
 ARTIFACTS = Path(os.environ.get("ARTIFACTS_DIR", "artifacts"))
+STATIC = Path(__file__).parent / "static"
 app = FastAPI(title="MRI Inference & Review Platform", version="0.1.0",
               description="Research platform – NOT a clinically validated diagnostic device.")
+app.mount("/static", StaticFiles(directory=STATIC), name="static")
 conn = db.connect()
 orthanc = Orthanc()
 
@@ -93,6 +101,11 @@ async def access_log(request: Request, call_next):
 
 def _err(status, code, message):
     raise HTTPException(status_code=status, detail={"code": code, "message": message})
+
+
+@app.get("/", include_in_schema=False)
+def user_interface():
+    return FileResponse(STATIC / "index.html")
 
 
 # ------------------------------------------------------------------------------- health
@@ -237,7 +250,37 @@ def _ingest_nifti(paths, seqmap, study_id):
         shutil.copy(p, q)
         series.append({"sequence": seq, "path": str(q), "sha256": sha256_file(q), "shape": list(v.data.shape),
                        "spacing": list(v.spacing), "axcodes": v.axcodes, "original_filename": p.name})
-    return db.add_study(conn, sid, "nifti", series)
+    try:
+        recognition = recognize_governed_study(series)
+    except GovernedDatasetError as exc:
+        _err(409, "GOVERNED_DATASET_INTEGRITY_FAILED", str(exc))
+
+    meta = {
+        "dataset_recognition": {
+            "status": "server_verified" if recognition else "unregistered_input",
+        }
+    }
+    if recognition:
+        meta["dataset_recognition"].update({
+            "dataset_id": recognition["dataset_evidence"]["dataset_id"],
+            "subject": recognition["subject"],
+        })
+        meta["dataset_evidence"] = recognition["dataset_evidence"]
+
+    study = db.add_study(conn, sid, "nifti", series, meta=meta)
+    if recognition:
+        case = recognition["evaluation_case"]
+        db.register_evaluation_case(
+            conn,
+            sid,
+            case["dataset_id"],
+            case["subject"],
+            case["reference_path"],
+            case["reference_file_sha256"],
+            case["reference_array_sha256"],
+            case["evaluator_git_commit"],
+        )
+    return study
 
 
 def _ingest_dicom(paths, study_id):
@@ -271,9 +314,31 @@ def _ingest_dicom(paths, study_id):
 
 
 # ------------------------------------------------------------------------------- jobs
+class DatasetEvidence(BaseModel):
+    dataset_id: str
+    dvc_file: str
+    dvc_hash: str = Field(
+        ...,
+        pattern=r"^[0-9a-f]{32}\.dir$",
+    )
+    git_commit: str = Field(
+        ...,
+        pattern=r"^[0-9a-f]{40}$",
+    )
+    manifest_sha256: str = Field(
+        ...,
+        pattern=r"^[0-9a-f]{64}$",
+    )
+    verification_status: str = Field(
+        "client_declared",
+        pattern=r"^client_declared$",
+    )
+
+
 class JobRequest(BaseModel):
     study_id: str
     model_id: str
+    dataset_evidence: Optional[DatasetEvidence] = None
     series_uids: Optional[list[str]] = None
     sequence_map: Optional[dict[str, str]] = Field(None, description="DICOM series_uid -> sequence name (BraTS)")
     export_dicom_seg: bool = True
@@ -290,7 +355,25 @@ def submit(req: JobRequest):
     st = db.get_study(conn, req.study_id)
     if not st:
         _err(404, "NOT_FOUND", "study not found")
+    server_evidence = (st.get("meta") or {}).get("dataset_evidence")
+    client_evidence = (
+        req.dataset_evidence.model_dump()
+        if req.dataset_evidence is not None
+        else None
+    )
+    if client_evidence and not server_evidence:
+        _err(
+            422,
+            "UNVERIFIED_DATASET_CLAIM",
+            "dataset evidence must be derived from uploaded content by the server",
+        )
+    if client_evidence and any(
+        client_evidence.get(key) != server_evidence.get(key)
+        for key in ("dataset_id", "dvc_file", "dvc_hash", "git_commit", "manifest_sha256")
+    ):
+        _err(409, "DATASET_EVIDENCE_MISMATCH", "dataset claim does not match server-verified evidence")
     params = req.model_dump(exclude={"study_id", "model_id", "priority", "force"})
+    params["dataset_evidence"] = server_evidence
     inputs = sorted(s.get("sha256") or s.get("series_uid") for s in st["series"])
     key = hashlib.sha256(json.dumps({"m": req.model_id, "c": config_hash(req.model_id, cfg), "s": req.study_id,
                                      "i": inputs, "p": params}, sort_keys=True).encode()).hexdigest()
@@ -303,6 +386,50 @@ def submit(req: JobRequest):
 def _job_view(j):
     return {k: j[k] for k in ("job_id", "model_id", "study_id", "status", "attempts", "max_attempts", "created_at",
                               "updated_at", "started_at", "finished_at", "error", "warnings", "params", "cancel_requested")}
+
+
+def _validation_result_view(result):
+    """Return governed evidence without exposing server filesystem paths."""
+    if not result:
+        return None
+    allowed = (
+        "schema_version",
+        "created_at",
+        "job_id",
+        "dataset_id",
+        "subject",
+        "checksums",
+        "evaluator_git_commit",
+        "source_inference_run_id",
+        "clinical_review_status",
+        "label_mapping",
+        "metrics",
+        "integration_gate",
+        "experiment_tracking",
+    )
+    return {key: result[key] for key in allowed if key in result}
+
+
+def _validation_view(validation_job):
+    fields = (
+        "validation_job_id",
+        "inference_job_id",
+        "status",
+        "attempts",
+        "max_attempts",
+        "created_at",
+        "updated_at",
+        "started_at",
+        "finished_at",
+        "error",
+    )
+    view = {key: validation_job[key] for key in fields}
+    view["result"] = _validation_result_view(validation_job.get("result"))
+    view["events"] = db.validation_events(
+        conn,
+        validation_job["validation_job_id"],
+    )
+    return view
 
 
 @app.get("/inference/jobs")
@@ -320,6 +447,20 @@ def job(job_id: str):
     if j["provenance"]:
         v["timings_s"] = j["provenance"].get("timings_s")
     return v
+
+
+@app.get("/inference/jobs/{job_id}/validation")
+def validation(job_id: str):
+    if not db.get_job(conn, job_id):
+        _err(404, "NOT_FOUND", "job not found")
+    validation_job = db.validation_job_for_inference(conn, job_id)
+    if validation_job is None:
+        return {
+            "available": False,
+            "inference_job_id": job_id,
+            "reason": "no_registered_reference",
+        }
+    return {"available": True, **_validation_view(validation_job)}
 
 
 @app.get("/inference/jobs/{job_id}/results")
@@ -381,6 +522,16 @@ async def review(job_id: str = Form(...), status: str = Form(...), reviewer: str
     j = db.get_job(conn, job_id)
     if not j or not j["result"]:
         _err(409, "NOT_READY", "job has no result to review")
+    if not tracking_allows_promotion(
+        j.get("provenance"),
+        status,
+        os.environ.get("MLFLOW_TRACKING_URI"),
+    ):
+        _err(
+            409,
+            "TRACKING_INCOMPLETE",
+            "output cannot be approved until experiment tracking is complete",
+        )
     if status == "CORRECTED" and corrected_segmentation is None and not corrected_seg_sop_uid:
         _err(422, "MASK_REQUIRED", "status CORRECTED requires corrected_segmentation or corrected_seg_sop_uid")
     seg_path = sha = meas = dseg = None

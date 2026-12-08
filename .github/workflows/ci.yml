@@ -1,0 +1,72 @@
+name: CI
+
+on:
+  push:
+    branches: [main, feature/mlops-foundation]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    name: Unit, contracts, and configuration
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-ci.txt
+
+      - name: Install CPU test dependencies
+        run: python -m pip install --disable-pip-version-check -r requirements-ci.txt
+
+      - name: Check Python and JavaScript syntax
+        run: |
+          python -m compileall -q models services scripts tests
+          node --check services/api/static/app.js
+
+      - name: Verify governed dataset registry
+        run: python scripts/verify_governed_datasets.py
+
+      - name: Run unit and API contract tests
+        env:
+          PLATFORM_DB: ${{ runner.temp }}/platform.db
+          DATA_DIR: ${{ runner.temp }}/data
+          PYTHONPATH: ${{ github.workspace }}
+        run: python -m pytest -p no:cacheprovider tests/unit -q
+
+      - name: Validate Compose configurations
+        run: |
+          bash scripts/make_env.sh
+          cp .env.mlops.example .env.mlops
+          docker compose --env-file .env --file docker-compose.yml --profile monitoring config --quiet
+          docker compose --env-file .env.mlops --file docker-compose.mlops.yml config --quiet
+
+      - name: Validate Prometheus rules
+        run: |
+          docker run --rm \
+            --volume "$PWD/configs/prometheus.yml:/etc/prometheus/prometheus.yml:ro" \
+            --volume "$PWD/configs/prometheus-alerts.yml:/etc/prometheus/alerts.yml:ro" \
+            --entrypoint promtool \
+            prom/prometheus:v3.5.0 \
+            check config /etc/prometheus/prometheus.yml
+
+      - name: Validate Grafana dashboard JSON
+        run: python -m json.tool configs/grafana/dashboards/mri-platform.json >/dev/null
+
+      - name: Repository hygiene
+        run: |
+          git diff --check
+          test -z "$(git ls-files | grep -E '(^|/)(\.env|.*\.(pem|key))$' || true)"
+          test -z "$(find . -path ./.git -prune -o -type f -size +25M -print)"

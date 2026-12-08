@@ -1,0 +1,118 @@
+name: Deploy GPU Demo
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: "Type DEPLOY to release the selected commit"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mri-gpu-demo
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Build, verify, and deploy
+    if: ${{ inputs.confirmation == 'DEPLOY' }}
+    runs-on: [self-hosted, linux, x64, mri-gpu]
+    environment: gpu-demo
+    timeout-minutes: 45
+    env:
+      MRI_DEPLOY_DIR: /root/exp/mri/koushani/mri-inference-platform
+      DEPLOY_SHA: ${{ github.sha }}
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Preflight deployment repository
+        run: |
+          test -d "$MRI_DEPLOY_DIR/.git"
+          test -f "$MRI_DEPLOY_DIR/.env"
+          test -z "$(git -C "$MRI_DEPLOY_DIR" status --porcelain)"
+          git -C "$MRI_DEPLOY_DIR" fetch "$GITHUB_WORKSPACE" "$DEPLOY_SHA"
+          git -C "$MRI_DEPLOY_DIR" merge-base --is-ancestor HEAD FETCH_HEAD
+
+      - name: Build exact commit image
+        run: |
+          tag="${DEPLOY_SHA:0:12}"
+          docker buildx inspect mri-builder --bootstrap >/dev/null 2>&1 \
+            || docker buildx create --name mri-builder --driver docker-container --bootstrap
+          docker buildx build \
+            --builder mri-builder \
+            --load \
+            --build-arg "PLATFORM_GIT_COMMIT=$DEPLOY_SHA" \
+            --tag "mri-platform:$tag" \
+            .
+
+      - name: Verify image and run unit suite
+        run: |
+          tag="${DEPLOY_SHA:0:12}"
+          docker run --rm \
+            --env "EXPECTED_COMMIT=$DEPLOY_SHA" \
+            --entrypoint python \
+            "mri-platform:$tag" \
+            -c 'import os; assert os.environ["PLATFORM_GIT_COMMIT"] == os.environ["EXPECTED_COMMIT"]'
+          docker run --rm \
+            --env PLATFORM_DB=/tmp/ci-platform.db \
+            --env DATA_DIR=/tmp/ci-data \
+            "mri-platform:$tag" \
+            python -m pytest -p no:cacheprovider tests/unit -q
+
+      - name: Fast-forward deployment source
+        run: |
+          git -C "$MRI_DEPLOY_DIR" merge --ff-only "$DEPLOY_SHA"
+          test "$(git -C "$MRI_DEPLOY_DIR" rev-parse HEAD)" = "$DEPLOY_SHA"
+
+      - name: Deploy application services with rollback
+        run: |
+          set -Eeuo pipefail
+          cd "$MRI_DEPLOY_DIR"
+          tag="${DEPLOY_SHA:0:12}"
+          image_id="$(docker image inspect "mri-platform:$tag" --format '{{.Id}}')"
+          backup="$(mktemp /tmp/mri-env-backup.XXXXXX)"
+          cp .env "$backup"
+          chmod 600 "$backup"
+          # shellcheck disable=SC2317
+          rollback() {
+            cp "$backup" .env
+            docker compose --env-file .env --file docker-compose.yml \
+              up -d --no-deps --force-recreate api worker-brats validation-worker
+          }
+          trap rollback ERR
+          sed -i "s|^PLATFORM_IMAGE_TAG=.*|PLATFORM_IMAGE_TAG=$tag|" .env
+          sed -i "s|^PLATFORM_GIT_COMMIT=.*|PLATFORM_GIT_COMMIT=$DEPLOY_SHA|" .env
+          sed -i "s|^PLATFORM_IMAGE_ID=.*|PLATFORM_IMAGE_ID=$image_id|" .env
+          docker compose --env-file .env --file docker-compose.yml config --quiet
+          docker compose --env-file .env --file docker-compose.yml \
+            up -d --no-deps --force-recreate api worker-brats validation-worker
+          for _ in $(seq 1 18); do
+            if curl -fsS http://127.0.0.1:8100/health >/dev/null \
+              && docker compose --env-file .env --file docker-compose.yml \
+                exec -T validation-worker curl -fsS http://127.0.0.1:9102/metrics \
+                | grep -q '^mri_validation_worker_up 1' \
+              && docker compose --env-file .env --file docker-compose.yml \
+                exec -T worker-brats curl -fsS http://127.0.0.1:9101/metrics \
+                | grep -q 'mri_worker_model_loaded.*monai_brats_mri.*1'; then
+              rm -f "$backup"
+              trap - ERR
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "Deployment did not become healthy" >&2
+          exit 1
+
+      - name: Deployment summary
+        run: |
+          cd "$MRI_DEPLOY_DIR"
+          docker compose --env-file .env --file docker-compose.yml \
+            ps api worker-brats validation-worker
+          printf 'Deployed commit: %s\nImage tag: mri-platform:%s\n' \
+            "$DEPLOY_SHA" "${DEPLOY_SHA:0:12}" >> "$GITHUB_STEP_SUMMARY"
