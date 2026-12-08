@@ -1,0 +1,18 @@
+# Lightweight CPU-only dependencies used by GitHub-hosted validation.
+# GPU frameworks and model weights are intentionally excluded.
+fastapi==0.165.0
+highdicom==0.29.0
+httpx==0.29.0
+mlflow-skinny==3.18.0
+nibabel==5.5.0
+numpy==2.5.4
+prometheus-client==0.26.0
+pydicom==3.0.2
+pytest==9.2.0
+python-multipart==0.0.20
+pyyaml==6.0.4
+requests==2.34.2
+scikit-image==0.26.0
+scipy==1.18.1
+simpleitk==2.5.8
+uvicorn==0.55.0
