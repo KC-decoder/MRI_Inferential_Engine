@@ -1,5 +1,9 @@
+import json
 import os
+from pathlib import Path
 
+import nibabel as nib
+import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
@@ -180,3 +184,163 @@ def test_results_page_and_assets_are_served(api_client):
     assert "MRI Evidence Workspace" in page.text
     assert script.status_code == 200
     assert "/validation" in script.text
+
+
+def _write_nifti(path: Path):
+    nib.save(
+        nib.Nifti1Image(np.zeros((8, 8, 8), dtype=np.float32), np.eye(4)),
+        path,
+    )
+
+
+def test_upload_attaches_server_evidence_and_registers_reference(
+    api_client,
+    tmp_path,
+    monkeypatch,
+):
+    client, connection = api_client
+    monkeypatch.setattr(api, "DATA", tmp_path / "data")
+    evidence = {
+        "dataset_id": "dataset-v1",
+        "dvc_file": "datasets/example.dvc",
+        "dvc_hash": "a" * 32 + ".dir",
+        "git_commit": "b" * 40,
+        "manifest_sha256": "c" * 64,
+        "verification_status": "server_verified",
+    }
+    monkeypatch.setattr(
+        api,
+        "recognize_governed_study",
+        lambda series: {
+            "subject": "CASE_1",
+            "dataset_evidence": evidence,
+            "evaluation_case": {
+                "dataset_id": "dataset-v1",
+                "subject": "CASE_1",
+                "reference_path": "/validation-data/CASE_1/label.nii.gz",
+                "reference_file_sha256": "d" * 64,
+                "reference_array_sha256": "e" * 64,
+                "evaluator_git_commit": "f" * 40,
+            },
+        },
+    )
+    paths = []
+    for sequence in ("T1c", "T1", "T2", "FLAIR"):
+        path = tmp_path / f"{sequence}.nii.gz"
+        _write_nifti(path)
+        paths.append((sequence, path))
+
+    with client:
+        response = client.post(
+            "/studies/upload",
+            files=[
+                ("files", (path.name, path.read_bytes(), "application/gzip"))
+                for _, path in paths
+            ],
+            data={"sequences": json.dumps({path.name: sequence for sequence, path in paths})},
+        )
+
+    assert response.status_code == 200
+    study = response.json()
+    assert study["meta"]["dataset_recognition"] == {
+        "status": "server_verified",
+        "dataset_id": "dataset-v1",
+        "subject": "CASE_1",
+    }
+    assert study["meta"]["dataset_evidence"] == evidence
+    case = db.active_evaluation_case(connection, study["study_id"])
+    assert case["subject"] == "CASE_1"
+
+
+def test_unregistered_upload_is_explicit_and_has_no_reference(
+    api_client,
+    tmp_path,
+    monkeypatch,
+):
+    client, connection = api_client
+    monkeypatch.setattr(api, "DATA", tmp_path / "data")
+    monkeypatch.setattr(api, "recognize_governed_study", lambda series: None)
+    path = tmp_path / "scan.nii.gz"
+    _write_nifti(path)
+
+    response = client.post(
+        "/studies/upload",
+        files={"files": (path.name, path.read_bytes(), "application/gzip")},
+    )
+
+    assert response.status_code == 200
+    study = response.json()
+    assert study["meta"]["dataset_recognition"]["status"] == "unregistered_input"
+    assert db.active_evaluation_case(connection, study["study_id"]) is None
+
+
+def test_submit_rejects_unverified_client_dataset_claim(api_client):
+    client, connection = api_client
+    db.add_study(connection, "new-study", "nifti", [])
+    payload = valid_request()
+    payload["study_id"] = "new-study"
+
+    response = client.post("/inference/jobs", json=payload)
+
+    assert response.status_code == 422
+    assert response.json()["detail"]["code"] == "UNVERIFIED_DATASET_CLAIM"
+
+
+def test_submit_uses_server_evidence_without_browser_claim(api_client):
+    client, connection = api_client
+    evidence = {
+        "dataset_id": "dataset-v1",
+        "dvc_file": "datasets/example.dvc",
+        "dvc_hash": "a" * 32 + ".dir",
+        "git_commit": "b" * 40,
+        "manifest_sha256": "c" * 64,
+        "verification_status": "server_verified",
+    }
+    db.add_study(
+        connection,
+        "verified-study",
+        "nifti",
+        [],
+        meta={"dataset_evidence": evidence},
+    )
+
+    response = client.post(
+        "/inference/jobs",
+        json={"study_id": "verified-study", "model_id": "monai_brats_mri"},
+    )
+
+    assert response.status_code == 202
+    assert response.json()["params"]["dataset_evidence"] == evidence
+
+
+def test_submit_rejects_claim_that_disagrees_with_server_evidence(api_client):
+    client, connection = api_client
+    evidence = {
+        "dataset_id": "dataset-v1",
+        "dvc_file": "datasets/example.dvc",
+        "dvc_hash": "a" * 32 + ".dir",
+        "git_commit": "b" * 40,
+        "manifest_sha256": "c" * 64,
+        "verification_status": "server_verified",
+    }
+    db.add_study(
+        connection,
+        "verified-study",
+        "nifti",
+        [],
+        meta={"dataset_evidence": evidence},
+    )
+    claim = valid_request()["dataset_evidence"]
+    claim["dataset_id"] = "different-dataset"
+
+    response = client.post(
+        "/inference/jobs",
+        json={
+            "study_id": "verified-study",
+            "model_id": "monai_brats_mri",
+            "dataset_evidence": claim,
+        },
+    )
+
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "DATASET_EVIDENCE_MISMATCH"

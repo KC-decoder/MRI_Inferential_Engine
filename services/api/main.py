@@ -33,6 +33,10 @@ from services.ingestion.volume import (GeometryError, group_series, identify_seq
                                        sha256_file)
 from services.measurements.measure import MEASUREMENT_ALGORITHM_VERSION, measure_labelmap
 from services.common.mlflow_tracking import tracking_allows_promotion
+from services.common.governed_datasets import (
+    GovernedDatasetError,
+    recognize_governed_study,
+)
 
 setup_logging()
 log = logging.getLogger("api")
@@ -246,7 +250,37 @@ def _ingest_nifti(paths, seqmap, study_id):
         shutil.copy(p, q)
         series.append({"sequence": seq, "path": str(q), "sha256": sha256_file(q), "shape": list(v.data.shape),
                        "spacing": list(v.spacing), "axcodes": v.axcodes, "original_filename": p.name})
-    return db.add_study(conn, sid, "nifti", series)
+    try:
+        recognition = recognize_governed_study(series)
+    except GovernedDatasetError as exc:
+        _err(409, "GOVERNED_DATASET_INTEGRITY_FAILED", str(exc))
+
+    meta = {
+        "dataset_recognition": {
+            "status": "server_verified" if recognition else "unregistered_input",
+        }
+    }
+    if recognition:
+        meta["dataset_recognition"].update({
+            "dataset_id": recognition["dataset_evidence"]["dataset_id"],
+            "subject": recognition["subject"],
+        })
+        meta["dataset_evidence"] = recognition["dataset_evidence"]
+
+    study = db.add_study(conn, sid, "nifti", series, meta=meta)
+    if recognition:
+        case = recognition["evaluation_case"]
+        db.register_evaluation_case(
+            conn,
+            sid,
+            case["dataset_id"],
+            case["subject"],
+            case["reference_path"],
+            case["reference_file_sha256"],
+            case["reference_array_sha256"],
+            case["evaluator_git_commit"],
+        )
+    return study
 
 
 def _ingest_dicom(paths, study_id):
@@ -321,7 +355,25 @@ def submit(req: JobRequest):
     st = db.get_study(conn, req.study_id)
     if not st:
         _err(404, "NOT_FOUND", "study not found")
+    server_evidence = (st.get("meta") or {}).get("dataset_evidence")
+    client_evidence = (
+        req.dataset_evidence.model_dump()
+        if req.dataset_evidence is not None
+        else None
+    )
+    if client_evidence and not server_evidence:
+        _err(
+            422,
+            "UNVERIFIED_DATASET_CLAIM",
+            "dataset evidence must be derived from uploaded content by the server",
+        )
+    if client_evidence and any(
+        client_evidence.get(key) != server_evidence.get(key)
+        for key in ("dataset_id", "dvc_file", "dvc_hash", "git_commit", "manifest_sha256")
+    ):
+        _err(409, "DATASET_EVIDENCE_MISMATCH", "dataset claim does not match server-verified evidence")
     params = req.model_dump(exclude={"study_id", "model_id", "priority", "force"})
+    params["dataset_evidence"] = server_evidence
     inputs = sorted(s.get("sha256") or s.get("series_uid") for s in st["series"])
     key = hashlib.sha256(json.dumps({"m": req.model_id, "c": config_hash(req.model_id, cfg), "s": req.study_id,
                                      "i": inputs, "p": params}, sort_keys=True).encode()).hexdigest()

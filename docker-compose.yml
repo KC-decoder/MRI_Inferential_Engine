@@ -11,6 +11,7 @@ x-app: &app
     - ${DATA_PATH:-./data}:/data
     - ${ARTIFACTS_PATH:-./artifacts}:/artifacts
     - ${WEIGHTS_PATH:-./data/weights}:/weights
+    - ${VALIDATION_DATA_PATH:-./datasets/brats-smoke}:/validation-data:ro
   restart: unless-stopped
   depends_on:
     orthanc:

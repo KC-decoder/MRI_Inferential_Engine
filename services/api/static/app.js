@@ -18,6 +18,7 @@ const state = {
   pollTimer: null,
   validationTimer: null,
   evidence: null,
+  datasetRecognition: null,
 };
 
 const $ = (selector) => document.querySelector(selector);
@@ -97,6 +98,7 @@ async function submitAnalysis(event) {
     setBusy(true, "Uploading…");
     const workflow = selectedWorkflow();
     const study = await api("/studies/upload", { method: "POST", body: uploadPayload() });
+    state.datasetRecognition = study.meta?.dataset_recognition || null;
     const modelId = workflow === "brats" ? "monai_brats_mri" : "totalsegmentator_mri";
     setBusy(true, "Creating job…");
     const job = await api("/inference/jobs", {
@@ -142,7 +144,16 @@ function renderPipeline(job) {
     return `<li class="${className}"><span>${stage.replaceAll("_", " ")}</span></li>`;
   }).join("");
   const latest = job.events?.at(-1);
-  $("#job-message").textContent = latest?.message || `Current state: ${job.status}`;
+  const recognition = state.datasetRecognition;
+  const evidenceMessage = recognition?.status === "server_verified"
+    ? `Server verified ${recognition.dataset_id} / ${recognition.subject}.`
+    : recognition?.status === "unregistered_input"
+      ? "New input: inference will run without protected-reference validation."
+      : null;
+  $("#job-message").textContent = [
+    evidenceMessage,
+    latest?.message || `Current state: ${job.status}`,
+  ].filter(Boolean).join(" ");
 }
 
 async function pollJob() {
@@ -269,7 +280,9 @@ function renderProvenance(results) {
     evidenceItem("MLflow run", tracking.run_id),
   ].join("");
   $("#dataset-notice").textContent = dataset.dataset_id
-    ? `Dataset evidence is ${dataset.verification_status || "declared"}. Server-side DVC recognition is a planned governance enhancement.`
+    ? dataset.verification_status === "server_verified"
+      ? `Dataset evidence is server_verified. Uploaded sequence hashes matched the protected ${dataset.dataset_id} registry.`
+      : `Dataset evidence is ${dataset.verification_status || "declared"}; it is not server-verified.`
     : "Input checksums are verified. This study is not registered as a governed DVC dataset.";
 }
 
@@ -332,6 +345,7 @@ function resetPage() {
   state.studyId = null;
   state.modelId = null;
   state.evidence = null;
+  state.datasetRecognition = null;
   $("#upload-form").reset();
   updateWorkflow();
   setBusy(false);
