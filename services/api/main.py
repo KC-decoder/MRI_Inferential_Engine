@@ -15,7 +15,6 @@ import shutil
 import tempfile
 import time
 import uuid
-import zipfile
 from pathlib import Path
 from typing import Optional
 
@@ -30,8 +29,12 @@ from models.registry import config_hash, list_models, load_config
 from services.common import db
 from services.common.logging_setup import setup_logging
 from services.common.orthanc import Orthanc
-from services.ingestion.volume import (GeometryError, group_series, identify_sequence, load_nifti, sha256_array,
-                                       sha256_file)
+from services.ingestion.dicom_intake import (
+    DicomIntakeError,
+    extract_dicom_zip,
+    inspect_dicom_study,
+)
+from services.ingestion.volume import GeometryError, load_nifti, sha256_array, sha256_file
 from services.measurements.measure import MEASUREMENT_ALGORITHM_VERSION, measure_labelmap
 from services.common.mlflow_tracking import tracking_allows_promotion
 from services.common.governed_datasets import (
@@ -216,14 +219,10 @@ async def upload(files: list[UploadFile] = File(...), sequences: Optional[str] =
             with open(p, "wb") as fh:
                 shutil.copyfileobj(f.file, fh)
             if name.lower().endswith(".zip"):
-                with zipfile.ZipFile(p) as z:
-                    for i, n in enumerate(z.namelist()):
-                        if n.endswith("/"):
-                            continue
-                        q = tmp / "unzipped" / f"{i:06d}_{Path(n).name}"
-                        q.parent.mkdir(exist_ok=True)
-                        q.write_bytes(z.read(n))
-                        paths.append(q)
+                try:
+                    paths.extend(extract_dicom_zip(p, tmp / "unzipped"))
+                except DicomIntakeError as exc:
+                    _err(422, exc.code, str(exc))
             else:
                 paths.append(p)
         nifti = [p for p in paths if p.name.endswith((".nii", ".nii.gz"))]
@@ -363,33 +362,40 @@ def _resolve_nifti_sequences(paths, seqmap):
 
 
 def _ingest_dicom(paths, study_id):
-    groups = group_series(paths)
-    if not groups:
-        _err(422, "NO_DICOM", "no readable DICOM instances or NIfTI files in upload")
+    try:
+        intake = inspect_dicom_study([Path(path) for path in paths])
+    except DicomIntakeError as exc:
+        _err(422, exc.code, str(exc))
+
+    # Orthanc mutation happens only after every uploaded instance passes preflight.
     uploaded = []
     for p in paths:
         try:
             uploaded.append(orthanc.upload_instance(Path(p).read_bytes()))
-        except Exception as e:  # non-DICOM files are skipped by group_series too
-            log.warning(json.dumps({"event": "orthanc_upload_failed", "file": Path(p).name, "error": str(e)[:200]}))
-    study_uids = {str(ds.StudyInstanceUID) for g in groups.values() for _, ds in g}
-    if len(study_uids) != 1:
-        _err(422, "MULTIPLE_STUDIES", f"upload contains {len(study_uids)} studies; upload one at a time")
-    study_uid = study_uids.pop()
-    series = []
-    for suid, g in groups.items():
-        ds = g[0][1]
-        series.append({"series_uid": suid, "orthanc_series_id": orthanc.lookup_series(suid),
-                       "modality": str(getattr(ds, "Modality", "")),
-                       "description": str(getattr(ds, "SeriesDescription", "")), "sequence": identify_sequence(ds),
-                       "n_instances": len(g)})
+        except Exception as exc:
+            log.error(json.dumps({"event": "orthanc_upload_failed", "file": Path(p).name, "error": str(exc)[:200]}))
+            _err(502, "ORTHANC_UPLOAD_FAILED", f"Orthanc rejected {Path(p).name}")
+
+    study_uid = intake["study_uid"]
+    series = intake["series"]
+    for item in series:
+        item["orthanc_series_id"] = orthanc.lookup_series(item["series_uid"])
     orthanc_study = uploaded[0].get("ParentStudy") if uploaded else None
     sid = study_id or f"dicom-{hashlib.sha256(study_uid.encode()).hexdigest()[:12]}"
     existing = db.get_study(conn, sid)
     if existing:  # merge additional series into an existing study
         known = {s["series_uid"] for s in existing["series"]}
         series = existing["series"] + [s for s in series if s["series_uid"] not in known]
-    return db.add_study(conn, sid, "dicom", series, study_uid=study_uid, orthanc_study_id=orthanc_study)
+    meta = {
+        "dicom_intake": {
+            "status": "server_validated",
+            "patient_id": intake["patient_id"],
+            "instance_count": intake["instance_count"],
+            "selected_series_uid": intake["selected_series_uid"],
+        }
+    }
+    return db.add_study(conn, sid, "dicom", series, study_uid=study_uid,
+                        orthanc_study_id=orthanc_study, meta=meta)
 
 
 # ------------------------------------------------------------------------------- jobs
@@ -453,6 +459,21 @@ def submit(req: JobRequest):
         _err(409, "DATASET_EVIDENCE_MISMATCH", "dataset claim does not match server-verified evidence")
     params = req.model_dump(exclude={"study_id", "model_id", "priority", "force"})
     params["dataset_evidence"] = server_evidence
+    if st["source_format"] == "dicom" and req.model_id == "totalsegmentator_mri":
+        eligible = {
+            series["series_uid"]: series
+            for series in st["series"]
+            if series.get("eligible_for_totalseg")
+        }
+        if req.series_uids:
+            if len(req.series_uids) != 1 or req.series_uids[0] not in eligible:
+                _err(422, "INELIGIBLE_DICOM_SERIES", "select exactly one eligible 3D MR series")
+            selected_uid = req.series_uids[0]
+        else:
+            selected_uid = (st.get("meta") or {}).get("dicom_intake", {}).get("selected_series_uid")
+            if selected_uid not in eligible:
+                _err(422, "NO_ELIGIBLE_DICOM_SERIES", "study has no eligible 3D MR series")
+        params["series_uids"] = [selected_uid]
     inputs = sorted(s.get("sha256") or s.get("series_uid") for s in st["series"])
     key = hashlib.sha256(json.dumps({"m": req.model_id, "c": config_hash(req.model_id, cfg), "s": req.study_id,
                                      "i": inputs, "p": params}, sort_keys=True).encode()).hexdigest()
