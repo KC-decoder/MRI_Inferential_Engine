@@ -10,6 +10,7 @@ import io
 import json
 import logging
 import os
+import re
 import shutil
 import tempfile
 import time
@@ -238,10 +239,7 @@ def _ingest_nifti(paths, seqmap, study_id):
     dest = DATA / "studies" / sid
     dest.mkdir(parents=True, exist_ok=True)
     series = []
-    for p in paths:
-        seq = seqmap.get(p.name) or ("image" if len(paths) == 1 else None)
-        if seq is None:
-            _err(422, "SEQUENCE_REQUIRED", f"no sequence name given for {p.name}; pass `sequences` JSON")
+    for p, seq in _resolve_nifti_sequences(paths, seqmap):
         try:
             v = load_nifti(p, name=seq)
         except GeometryError as e:
@@ -281,6 +279,87 @@ def _ingest_nifti(paths, seqmap, study_id):
             case["evaluator_git_commit"],
         )
     return study
+
+
+def _nifti_stem(filename: str) -> str:
+    name = Path(filename).name.lower()
+    for suffix in (".nii.gz", ".nii"):
+        if name.endswith(suffix):
+            name = name[:-len(suffix)]
+            break
+    return re.sub(r"[^a-z0-9]+", "_", name).strip("_")
+
+
+def _infer_brats_sequence(filename: str) -> str | None:
+    """Resolve a BraTS sequence from a conventional NIfTI filename."""
+    tokens = set(_nifti_stem(filename).split("_"))
+    aliases = (
+        ("FLAIR", {"flair", "t2flair"}),
+        ("T1c", {"t1c", "t1ce", "t1gd", "t1post", "postcontrast"}),
+        ("T2", {"t2"}),
+        ("T1", {"t1"}),
+    )
+    for sequence, names in aliases:
+        if tokens & names:
+            return sequence
+    return None
+
+
+def _is_reference_label(filename: str) -> bool:
+    tokens = set(_nifti_stem(filename).split("_"))
+    return bool(tokens & {"label", "labels", "seg", "segmentation", "mask", "reference"})
+
+
+def _resolve_nifti_sequences(paths, seqmap):
+    """Return input paths with authoritative sequence names.
+
+    A single NIfTI remains a generic 3D image. Multi-volume uploads are treated
+    as one BraTS subject. Reference labels in the selected directory are never
+    passed to the model.
+    """
+    if seqmap:
+        resolved = []
+        for path in paths:
+            sequence = seqmap.get(path.name)
+            if sequence is None:
+                _err(422, "SEQUENCE_REQUIRED", f"no sequence name given for {path.name}")
+            resolved.append((path, sequence))
+        return resolved
+
+    if len(paths) == 1:
+        return [(paths[0], "image")]
+
+    resolved = []
+    by_sequence = {}
+    unrecognized = []
+    for path in paths:
+        if _is_reference_label(path.name):
+            continue
+        sequence = _infer_brats_sequence(path.name)
+        if sequence is None:
+            unrecognized.append(path.name)
+            continue
+        if sequence in by_sequence:
+            _err(
+                422,
+                "DUPLICATE_SEQUENCE",
+                f"multiple files resolve to {sequence}: {by_sequence[sequence].name}, {path.name}",
+            )
+        by_sequence[sequence] = path
+        resolved.append((path, sequence))
+
+    if unrecognized:
+        _err(
+            422,
+            "UNRECOGNIZED_SEQUENCE",
+            "could not resolve BraTS sequence names for: " + ", ".join(sorted(unrecognized)),
+        )
+
+    required = {"T1", "T1c", "T2", "FLAIR"}
+    missing = sorted(required - set(by_sequence))
+    if missing:
+        _err(422, "MISSING_SEQUENCE", "BraTS subject is missing: " + ", ".join(missing))
+    return resolved
 
 
 def _ingest_dicom(paths, study_id):
