@@ -76,7 +76,11 @@ def verify(registry_path: Path, manifest_path: Path, dvc_path: Path) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--registry", type=Path, default=Path("configs/governed_datasets.json"))
-    parser.add_argument("--manifest", type=Path, default=Path("datasets/brats-smoke/dataset_manifest.json"))
+    parser.add_argument(
+        "--manifest",
+        type=Path,
+        default=Path("configs/datasets/brats-smoke-manifest.json"),
+    )
     parser.add_argument("--dvc", type=Path, default=Path("datasets/brats-smoke.dvc"))
     args = parser.parse_args()
     verify(args.registry, args.manifest, args.dvc)
