@@ -60,12 +60,17 @@
 
       <form id="upload-form" class="panel upload-panel">
         <div id="brats-inputs">
-          <div class="panel-title"><div><h3>BraTS input volumes</h3><p>All four sequences are required.</p></div><span class="requirement">Same subject · same grid</span></div>
-          <div class="file-grid">
-            <label class="file-field"><span>T1</span><input type="file" data-sequence="T1" accept=".nii,.nii.gz"><small>Pre-contrast anatomy</small></label>
-            <label class="file-field"><span>T1c</span><input type="file" data-sequence="T1c" accept=".nii,.nii.gz"><small>Post-contrast anatomy</small></label>
-            <label class="file-field"><span>T2</span><input type="file" data-sequence="T2" accept=".nii,.nii.gz"><small>Fluid-sensitive anatomy</small></label>
-            <label class="file-field"><span>FLAIR</span><input type="file" data-sequence="FLAIR" accept=".nii,.nii.gz"><small>Edema-sensitive anatomy</small></label>
+          <div class="panel-title"><div><h3>BraTS subject volume</h3><p>Select one subject folder. Sequence names are resolved automatically.</p></div><span class="requirement">Same subject · same grid</span></div>
+          <label class="drop-field subject-picker">
+            <input id="brats-folder" type="file" accept=".nii,.nii.gz" multiple webkitdirectory directory>
+            <strong>Choose subject folder</strong>
+            <span>The folder must contain T1, T1c, T2 and FLAIR NIfTI volumes.</span>
+          </label>
+          <div id="brats-resolution" class="sequence-preview" aria-live="polite">
+            <span data-sequence="T1"><strong>T1</strong><small>Waiting for folder</small></span>
+            <span data-sequence="T1c"><strong>T1c</strong><small>Waiting for folder</small></span>
+            <span data-sequence="T2"><strong>T2</strong><small>Waiting for folder</small></span>
+            <span data-sequence="FLAIR"><strong>FLAIR</strong><small>Waiting for folder</small></span>
           </div>
         </div>
 

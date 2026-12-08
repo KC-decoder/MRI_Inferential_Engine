@@ -68,20 +68,81 @@ function updateWorkflow() {
   });
 }
 
+function niftiStem(filename) {
+  return filename.toLowerCase().replace(/\.nii(\.gz)?$/, "").replace(/[^a-z0-9]+/g, "_");
+}
+
+function inferBratsSequence(filename) {
+  const tokens = new Set(niftiStem(filename).split("_").filter(Boolean));
+  const aliases = [
+    ["FLAIR", ["flair", "t2flair"]],
+    ["T1c", ["t1c", "t1ce", "t1gd", "t1post", "postcontrast"]],
+    ["T2", ["t2"]],
+    ["T1", ["t1"]],
+  ];
+  return aliases.find(([, names]) => names.some((name) => tokens.has(name)))?.[0] || null;
+}
+
+function isReferenceLabel(filename) {
+  const tokens = new Set(niftiStem(filename).split("_").filter(Boolean));
+  return ["label", "labels", "seg", "segmentation", "mask", "reference"]
+    .some((name) => tokens.has(name));
+}
+
+function resolveBratsFolder() {
+  const files = [...$("#brats-folder").files]
+    .filter((file) => /\.nii(\.gz)?$/i.test(file.name));
+  if (!files.length) throw new Error("Choose a subject folder containing NIfTI volumes.");
+
+  const resolved = new Map();
+  const unknown = [];
+  files.forEach((file) => {
+    if (isReferenceLabel(file.name)) return;
+    const sequence = inferBratsSequence(file.name);
+    if (!sequence) {
+      unknown.push(file.name);
+      return;
+    }
+    if (resolved.has(sequence)) {
+      throw new Error(`Multiple files resolve to ${sequence}: ${resolved.get(sequence).name}, ${file.name}.`);
+    }
+    resolved.set(sequence, file);
+  });
+  if (unknown.length) throw new Error(`Could not resolve sequence names for: ${unknown.join(", ")}.`);
+  const missing = ["T1", "T1c", "T2", "FLAIR"].filter((name) => !resolved.has(name));
+  if (missing.length) throw new Error(`Subject folder is missing: ${missing.join(", ")}.`);
+  return resolved;
+}
+
+function renderBratsResolution() {
+  const notice = $("#form-error");
+  notice.hidden = true;
+  $$("#brats-resolution [data-sequence]").forEach((item) => {
+    item.classList.remove("resolved");
+    item.querySelector("small").textContent = "Not resolved";
+  });
+  if (!$("#brats-folder").files.length) return;
+  try {
+    const resolved = resolveBratsFolder();
+    resolved.forEach((file, sequence) => {
+      const item = $(`#brats-resolution [data-sequence="${sequence}"]`);
+      item.classList.add("resolved");
+      item.querySelector("small").textContent = file.name;
+    });
+  } catch (error) {
+    notice.textContent = errorMessage(error);
+    notice.hidden = false;
+  }
+}
+
 function uploadPayload() {
   const workflow = selectedWorkflow();
   const form = new FormData();
   if (workflow === "brats") {
-    const inputs = $$("#brats-inputs input[type='file']");
-    const missing = inputs.filter((input) => !input.files[0]).map((input) => input.dataset.sequence);
-    if (missing.length) throw new Error(`Select all four BraTS volumes. Missing: ${missing.join(", ")}.`);
-    const sequences = {};
-    inputs.forEach((input) => {
-      const file = input.files[0];
+    const resolved = resolveBratsFolder();
+    resolved.forEach((file) => {
       form.append("files", file, file.name);
-      sequences[file.name] = input.dataset.sequence;
     });
-    form.append("sequences", JSON.stringify(sequences));
   } else {
     const files = [...$("#totalseg-files").files];
     if (!files.length) throw new Error("Select a 3D NIfTI, DICOM instances, or DICOM ZIP.");
@@ -353,6 +414,7 @@ function resetPage() {
 }
 
 $$('input[name="workflow"]').forEach((input) => input.addEventListener("change", updateWorkflow));
+$("#brats-folder").addEventListener("change", renderBratsResolution);
 $("#upload-form").addEventListener("submit", submitAnalysis);
 $("#existing-form").addEventListener("submit", openExisting);
 $("#cancel-job").addEventListener("click", cancelJob);

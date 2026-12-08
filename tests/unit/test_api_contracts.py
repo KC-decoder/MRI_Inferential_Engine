@@ -274,6 +274,74 @@ def test_unregistered_upload_is_explicit_and_has_no_reference(
     assert db.active_evaluation_case(connection, study["study_id"]) is None
 
 
+def test_brats_subject_upload_resolves_sequences_from_filenames(
+    api_client,
+    tmp_path,
+    monkeypatch,
+):
+    client, _ = api_client
+    monkeypatch.setattr(api, "DATA", tmp_path / "data")
+    monkeypatch.setattr(api, "recognize_governed_study", lambda series: None)
+    paths = []
+    for filename in (
+        "CASE_3_t1.nii.gz",
+        "CASE_3_t1ce.nii.gz",
+        "CASE_3_t2.nii.gz",
+        "CASE_3_flair.nii.gz",
+        "label_msd.nii.gz",
+    ):
+        path = tmp_path / filename
+        _write_nifti(path)
+        paths.append(path)
+
+    response = client.post(
+        "/studies/upload",
+        files=[
+            ("files", (path.name, path.read_bytes(), "application/gzip"))
+            for path in paths
+        ],
+    )
+
+    assert response.status_code == 200
+    study = response.json()
+    assert {item["sequence"] for item in study["series"]} == {
+        "T1", "T1c", "T2", "FLAIR",
+    }
+    assert all(
+        item["original_filename"] != "label_msd.nii.gz"
+        for item in study["series"]
+    )
+
+
+def test_brats_subject_upload_rejects_missing_sequence(
+    api_client,
+    tmp_path,
+    monkeypatch,
+):
+    client, _ = api_client
+    monkeypatch.setattr(api, "DATA", tmp_path / "data")
+    paths = []
+    for filename in (
+        "CASE_3_t1.nii.gz",
+        "CASE_3_t1c.nii.gz",
+        "CASE_3_t2.nii.gz",
+    ):
+        path = tmp_path / filename
+        _write_nifti(path)
+        paths.append(path)
+
+    response = client.post(
+        "/studies/upload",
+        files=[
+            ("files", (path.name, path.read_bytes(), "application/gzip"))
+            for path in paths
+        ],
+    )
+
+    assert response.status_code == 422
+    assert response.json()["detail"]["code"] == "MISSING_SEQUENCE"
+
+
 def test_submit_rejects_unverified_client_dataset_claim(api_client):
     client, connection = api_client
     db.add_study(connection, "new-study", "nifti", [])
