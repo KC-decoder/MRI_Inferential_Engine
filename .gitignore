@@ -1,0 +1,131 @@
+# Patient, medical-imaging and research data
+data/**
+!data/manifests/
+!data/manifests/**
+*.nii
+*.nii.gz
+*.dcm
+*.dicom
+*.nrrd
+*.mha
+*.mhd
+
+# Downloaded archives
+*.zip
+*.tar
+*.tar.gz
+*.tgz
+*.7z
+
+# Model weights and training outputs
+*.pt
+*.pth
+*.ckpt
+*.onnx
+*.engine
+*.safetensors
+checkpoints/**
+artifacts/**
+outputs/**
+
+# Local credentials and configuration
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+credentials/
+secrets/
+
+# DVC local state and caches
+.dvc/cache/
+.dvc/tmp/
+.dvc/config.local
+
+# Experiment tracking
+mlruns/
+wandb/
+lightning_logs/
+
+# Python environments and caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Editors and operating systems
+.DS_Store
+.vscode/
+.idea/
+
+# Patient, medical-imaging and research data
+data/**
+!data/manifests/
+!data/manifests/**
+*.nii
+*.nii.gz
+*.dcm
+*.dicom
+*.nrrd
+*.mha
+*.mhd
+
+# Downloaded archives
+*.zip
+*.tar
+*.tar.gz
+*.tgz
+*.7z
+
+# Model weights and training outputs
+*.pt
+*.pth
+*.ckpt
+*.onnx
+*.engine
+*.safetensors
+checkpoints/**
+artifacts/**
+outputs/**
+
+# Local credentials and configuration
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+credentials/
+secrets/
+
+# DVC local state and caches
+.dvc/cache/
+.dvc/tmp/
+.dvc/config.local
+
+# Experiment tracking
+mlruns/
+wandb/
+lightning_logs/
+
+# Python environments and caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Editors and operating systems
+.DS_Store
+.vscode/
+.idea/

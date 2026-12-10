@@ -1,0 +1,5 @@
+e36c4f1e9525303193fd7b22a0881c638135749375204d023801e0de9fa8489a  upstream/monai-brats-segresnet-0.5.4/configs/evaluate.json
+22dead767f9bfcd6e3e7cbf5353ef1641e52f37acd9a20cc346361c1e603cf9e  upstream/monai-brats-segresnet-0.5.4/configs/inference.json
+65322a60a2a3cd49ae773a20f6b3a1bfc25baa906e5bfe784f5fb4557503dc96  upstream/monai-brats-segresnet-0.5.4/configs/metadata.json
+5b11eb58cb8e63bab7053b9cefc45befde25c8bd45cb0869009d8398173657bd  upstream/monai-brats-segresnet-0.5.4/configs/multi_gpu_train.json
+61e1468d4db8558ebe80d90ebdc8f93bd313261d23387c7a10a10dd7cc746ddb  upstream/monai-brats-segresnet-0.5.4/configs/train.json

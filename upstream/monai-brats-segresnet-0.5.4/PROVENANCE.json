@@ -1,0 +1,68 @@
+{
+  "schema_version": "1.0",
+  "artifact_type": "upstream_model_bundle_configuration",
+  "name": "MONAI BraTS MRI Segmentation",
+  "architecture": "SegResNet",
+  "bundle_version": "0.5.4",
+  "source_repository": "https://huggingface.co/MONAI/brats_mri_segmentation",
+  "source_revision": "370f7f9d062745fbac445e7fe6d6616d35df04ec",
+  "retrieved_at": "2026-12-10",
+  "original_training_dataset": "BraTS 2018",
+  "original_training_mode": "centralized",
+  "input_contract": {
+    "modalities": [
+      "T1c",
+      "T1",
+      "T2",
+      "FLAIR"
+    ],
+    "input_channels": 4
+  },
+  "output_contract": {
+    "output_channels": 3,
+    "regions": [
+      "tumor_core",
+      "whole_tumor",
+      "enhancing_tumor"
+    ]
+  },
+  "training_contract": {
+    "epochs": 300,
+    "learning_rate": 0.0001,
+    "mixed_precision": true,
+    "loss": "DiceLoss",
+    "optimizer": "Adam",
+    "initial_filters": 16,
+    "dropout_probability": 0.2
+  },
+  "files": {
+    "configs/evaluate.json": "e36c4f1e9525303193fd7b22a0881c638135749375204d023801e0de9fa8489a",
+    "configs/inference.json": "22dead767f9bfcd6e3e7cbf5353ef1641e52f37acd9a20cc346361c1e603cf9e",
+    "configs/metadata.json": "65322a60a2a3cd49ae773a20f6b3a1bfc25baa906e5bfe784f5fb4557503dc96",
+    "configs/multi_gpu_train.json": "5b11eb58cb8e63bab7053b9cefc45befde25c8bd45cb0869009d8398173657bd",
+    "configs/train.json": "61e1468d4db8558ebe80d90ebdc8f93bd313261d23387c7a10a10dd7cc746ddb"
+  },
+  "intended_reuse": {
+    "reuse": [
+      "SegResNet architecture",
+      "BraTS label conversion",
+      "image normalization",
+      "training augmentation",
+      "Dice loss",
+      "pretrained initialization",
+      "sliding-window validation"
+    ],
+    "replace": [
+      "centralized dataset loader",
+      "300-epoch centralized orchestration",
+      "checkpoint ownership",
+      "experiment tracking",
+      "site participation control"
+    ]
+  },
+  "research_constraints": [
+    "Original model exposure to BraTS 2018 must be considered during evaluation.",
+    "Later BraTS releases require subject-overlap auditing before they are described as unseen.",
+    "Engineering validation does not constitute clinical validation."
+  ]
+}
