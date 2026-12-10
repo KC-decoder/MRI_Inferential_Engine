@@ -49,9 +49,25 @@ jobs:
       - name: Validate Compose configurations
         run: |
           bash scripts/make_env.sh
+          sed -i 's|^PUBLIC_HOSTNAME=.*|PUBLIC_HOSTNAME=ci.example.test|' .env
+          sed -i 's|^CADDY_ACME_EMAIL=.*|CADDY_ACME_EMAIL=ci@example.test|' .env
+          sed -i 's|^PUBLIC_AUTH_USER=.*|PUBLIC_AUTH_USER=ci|' .env
+          sed -i 's|^PUBLIC_AUTH_PASSWORD_HASH=.*|PUBLIC_AUTH_PASSWORD_HASH=ci-compose-placeholder|' .env
           cp .env.mlops.example .env.mlops
           docker compose --env-file .env --file docker-compose.yml --profile monitoring config --quiet
           docker compose --env-file .env.mlops --file docker-compose.mlops.yml config --quiet
+
+      - name: Validate Caddy gateway configuration
+        run: |
+          docker run --rm \
+            --env PUBLIC_HOSTNAME=ci.example.test \
+            --env CADDY_ACME_EMAIL=ci@example.test \
+            --env PUBLIC_AUTH_USER=ci \
+            --env 'PUBLIC_AUTH_PASSWORD_HASH=$2a$14$wE8O7wD20W7VE1n7x2OFdu2jLFcmeG27OwQNd7v3KQJ4YQhVJHcCe' \
+            --env PUBLIC_UPLOAD_MAX_SIZE=2GB \
+            --volume "$PWD/configs/Caddyfile:/etc/caddy/Caddyfile:ro" \
+            caddy:2.10.2-alpine \
+            caddy validate --config /etc/caddy/Caddyfile
 
       - name: Validate Prometheus rules
         run: |

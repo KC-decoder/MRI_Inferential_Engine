@@ -40,6 +40,8 @@ jobs:
           git -C "$MRI_DEPLOY_DIR" merge-base --is-ancestor HEAD FETCH_HEAD
           grep -qE '^PUBLIC_HOSTNAME=.+$' "$MRI_DEPLOY_DIR/.env"
           grep -qE '^CADDY_ACME_EMAIL=.+$' "$MRI_DEPLOY_DIR/.env"
+          grep -qE '^PUBLIC_AUTH_USER=.+$' "$MRI_DEPLOY_DIR/.env"
+          grep -qE '^PUBLIC_AUTH_PASSWORD_HASH=.+$' "$MRI_DEPLOY_DIR/.env"
 
       - name: Build exact commit image
         run: |

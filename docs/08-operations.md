@@ -33,6 +33,7 @@ make down       # stop everything
 
 | Service | Container | Port (host) | Notes |
 |---|---|---|---|
+| Public gateway | `caddy` | 80, 443 | HTTPS, authentication, upload limit and security headers |
 | Orthanc | `orthanc` | 8042 (HTTP, Explorer 2 at `/ui/app/`), 4242 (DICOM) | password in `.env` |
 | OHIF | `ohif` | 3030 | proxies `/dicom-web` to Orthanc, injects auth server-side |
 | API | `api` | 8100 | `/docs` for OpenAPI |
@@ -43,10 +44,53 @@ make down       # stop everything
 | Blackbox exporter | `blackbox-exporter` (profile `monitoring`) | — | health probes of every service |
 | Grafana | `grafana` (profile `monitoring`) | 3300 | dashboard "MRI Platform — Service Health & Performance"; login `admin` / `GRAFANA_ADMIN_PASSWORD` from `.env` |
 
-All ports bind to `BIND_ADDR` (default `127.0.0.1`). Set `BIND_ADDR=0.0.0.0` only on a trusted network — the API
-has no authentication.
+Application ports bind to `BIND_ADDR` (default `127.0.0.1`) and must remain private. Only Caddy binds to
+`PUBLIC_BIND_ADDR` on ports 80/443. Never set `BIND_ADDR=0.0.0.0` on the public host.
 
-## 8.4 Configuration
+## 8.4 Public HTTPS gateway
+
+Create a dedicated DNS hostname, such as `mri-demo.example.org`, pointing to the host's public address. Forward
+TCP 80 and TCP/UDP 443 to the GPU host. Caddy obtains and renews the TLS certificate automatically.
+
+Generate a password hash without writing the plaintext password to Git:
+
+```bash
+docker run --rm caddy:2.10.2-alpine \
+  caddy hash-password --plaintext 'use-a-long-unique-demo-password'
+```
+
+Set these values only in the ignored `.env` file:
+
+```dotenv
+PUBLIC_HOSTNAME=mri-demo.example.org
+CADDY_ACME_EMAIL=operator@example.org
+PUBLIC_AUTH_USER=demo
+PUBLIC_AUTH_PASSWORD_HASH=$2a$14$...
+PUBLIC_UPLOAD_MAX_SIZE=2GB
+```
+
+Validate and start the public boundary:
+
+```bash
+docker compose --env-file .env --file docker-compose.yml config --quiet
+docker compose --env-file .env --file docker-compose.yml up -d caddy
+docker compose --env-file .env --file docker-compose.yml ps caddy
+```
+
+Caddy denies unauthenticated requests with `401`, blocks `/docs`, `/redoc`, and `/openapi.json`, rejects request
+bodies above the configured maximum, and proxies authenticated application traffic to `api:8100`. Orthanc, OHIF,
+MLflow, Grafana, Prometheus, databases, object storage and workers are not exposed through the public hostname.
+
+Run the gateway acceptance test from a machine outside the server network:
+
+```bash
+PUBLIC_BASE_URL=https://mri-demo.example.org \
+PUBLIC_AUTH_USER=demo \
+PUBLIC_AUTH_PASSWORD='the-plaintext-demo-password' \
+bash scripts/test_public_gateway.sh
+```
+
+## 8.5 Configuration
 
 | File | Purpose |
 |---|---|
@@ -59,7 +103,7 @@ has no authentication.
 Environment variables read by services: `DATA_DIR`, `ARTIFACTS_DIR`, `WEIGHTS_DIR`, `TOTALSEG_HOME_DIR`,
 `ORTHANC_URL`, `ORTHANC_USER`, `ORTHANC_PASSWORD`, `RECOVERY_INTERVAL_S` (30), `STALE_AFTER_S` (90), `LOG_LEVEL`.
 
-## 8.5 Data locations
+## 8.6 Data locations
 
 | Path | Content | Back up? |
 |---|---|---|
@@ -69,7 +113,7 @@ Environment variables read by services: `DATA_DIR`, `ARTIFACTS_DIR`, `WEIGHTS_DI
 | Docker volume `orthanc-db` | Orthanc storage (DICOM source + SEG/SR) | **yes** |
 | `data/weights/` | model weights (re-downloadable, checksummed) | optional |
 
-## 8.6 Monitoring
+## 8.7 Monitoring
 
 * `GET /ready` — database, Orthanc, live workers per model (`models_without_live_worker` must be empty), stale jobs.
 * Logs — JSON lines (`docker compose logs`): `model_loaded`, `job_start`, `job_done` (stage timings), `job_error`,
@@ -92,7 +136,7 @@ Environment variables read by services: `DATA_DIR`, `ARTIFACTS_DIR`, `WEIGHTS_DI
 
 Alert rules: `configs/prometheus-alerts.yml` (8 rules; see [learn/L20](learn/L20-monitoring-prometheus-grafana.md)).
 
-## 8.7 Troubleshooting
+## 8.8 Troubleshooting
 
 | Symptom | Cause / fix |
 |---|---|
@@ -106,7 +150,7 @@ Alert rules: `configs/prometheus-alerts.yml` (8 rules; see [learn/L20](learn/L20
 | OHIF shows no studies | check `curl localhost:3030/dicom-web/studies`; verify `ORTHANC_BASIC_AUTH` in `.env` |
 | GPU OOM | lower concurrency (one job per worker already), use `mode: fast`, or check other GPU tenants with `nvidia-smi` |
 
-## 8.8 Upgrading a model or its configuration
+## 8.9 Upgrading a model or its configuration
 
 1. Change `configs/models.yaml` and bump `config_version` (changes the config hash → new de-duplication key and provenance).
 2. `make build up`.
