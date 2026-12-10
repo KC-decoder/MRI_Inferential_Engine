@@ -1,5 +1,7 @@
 # MRI Inference & Review Platform — Documentation
 
+Start with the [stakeholder overview](../README.md) for a plain-language tour, or the [technical setup and API guide](technical-guide.md) for hands-on use.
+
 > **Research and engineering platform. Not a clinically validated diagnostic product.
 > Outputs must not be used for patient care.**
 
