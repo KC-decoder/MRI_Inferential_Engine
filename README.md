@@ -23,60 +23,38 @@ Two complementary paths share the same operational foundation:
 | Brain-tumor segmentation | T1, post-contrast T1, T2, and FLAIR NIfTI volumes | Tumor-region segmentation, volumes, engineering validation, and evidence package |
 | Hospital imaging integration | DICOM MRI study received through Orthanc | TotalSegmentator MRI output, quantitative measurements, DICOM SEG/SR, and viewer handoff |
 
-## Why it matters
+The starting point is deliberately familiar: a researcher can select a BraTS subject folder, while a hospital system can send DICOM through Orthanc. The platform checks what arrived, resolves the MRI sequences, and routes the study to the appropriate GPU worker instead of asking the user to understand the services behind it.
 
-### For an executive
+*[Screenshot placeholder — subject-folder upload and DICOM intake]*
 
-- Demonstrates an end-to-end imaging-AI workflow rather than an isolated notebook.
-- Keeps human review as the release boundary.
-- Makes governance, operational health, and reproducibility visible.
-- Integrates with familiar imaging standards instead of requiring a replacement PACS workflow.
+---
 
-### For a lead developer or ML engineer
+The result is more than a colored mask. The workspace brings the segmentation, measured tumor volumes, processing time, validation scores, and review status onto one page. The model can finish its work automatically, but a person still owns the decision to accept or correct the result.
 
-- Separates API, inference, validation, tracking, and presentation responsibilities.
-- Records exact source commit, container image, model release, configuration, checksums, and dataset evidence.
-- Uses automated tests and a gated GPU deployment workflow.
-- Supports independent inference tracking and reference-based engineering validation in MLflow.
+*[Screenshot placeholder — inference results and quantitative measurements]*
 
-### For a systems engineer
+---
 
-- Runs as containerized services with isolated GPU workers.
-- Uses Orthanc and OHIF for DICOM storage and viewing.
-- Exposes Prometheus metrics and a Grafana operations dashboard.
-- Places Caddy at the external boundary for TLS, authentication, request limits, and security headers.
+Each result carries its own receipt. The platform records the source-code revision, container image, model configuration, input and output checksums, dataset version, GPU, and MLflow run that produced it. That makes it possible to investigate a result later and distinguish a repeatable engineering test from clinical approval.
 
-## Evidence, not just predictions
+*[Screenshot placeholder — MLflow run and provenance evidence]*
 
-Every completed governed run can include:
+---
 
-- input and output SHA-256 checksums;
-- model release and configuration identifiers;
-- platform Git commit and immutable container image ID;
-- GPU and execution-time details;
-- MLflow run and artifact references;
-- DVC dataset hash and dataset Git commit for governed evaluation cases;
-- automatic engineering-validation metrics;
-- a separate human-review status.
+The same workflow is operated like a real service rather than a one-off notebook. CI checks every proposed change, deployment is gated to the GPU server, and Grafana shows the health of the API, workers, containers, host, and GPUs. Caddy provides the authenticated security boundary; the final public hostname and trusted certificate remain part of the network handoff.
 
-This distinction is deliberate: an engineering gate can confirm that the pipeline behaved as expected, but it does **not** replace clinical review.
+*[Screenshot placeholder — Grafana operations dashboard and deployment check]*
 
-## Current verified state
+| Working-demo statistic | Observed result |
+| --- | ---: |
+| MRI volumes resolved from one BraTS subject folder | 4 |
+| BRATS_002 end-to-end processing time | 1.47 s |
+| BRATS_002 whole-tumor Dice score | 0.9203 |
+| BRATS_002 tumor-core Dice score | 0.8497 |
+| BRATS_002 enhancing-tumor Dice score | 0.8729 |
+| Output regions measured automatically | 6 |
 
-| Capability | Status |
-| --- | --- |
-| Folder-based BraTS upload and automatic sequence resolution | Verified |
-| GPU inference and quantitative results | Verified |
-| Automatic governed-reference validation | Verified |
-| MLflow experiment tracking and artifact lineage | Verified |
-| DVC-backed evaluation data evidence | Verified |
-| Prometheus, Grafana, host, container, and GPU monitoring | Verified |
-| DICOM intake, Orthanc integration, and DICOM SEG/SR path | Implemented and covered by integration contracts |
-| CI and gated deployment to the GPU server | Verified |
-| Caddy authentication and security boundary | Application-level acceptance verified |
-| Public domain and trusted TLS certificate | Pending DNS/network handoff |
-
-The public release will be tagged only after the final hostname routes directly to Caddy and the trusted certificate is verified from outside the server network.
+These figures are from the governed BRATS_002 engineering smoke test on the current GPU demonstration environment. They describe a reproducibility test, not clinical performance or a clinical-validation claim.
 
 ## Platform at a glance
 
