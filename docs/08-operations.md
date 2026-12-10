@@ -59,13 +59,17 @@ docker run --rm caddy:2.10.2-alpine \
   caddy hash-password --plaintext 'use-a-long-unique-demo-password'
 ```
 
+Docker Compose interprets single-dollar sequences in environment values. Escape the generated bcrypt hash by
+doubling every `$` before placing it in `.env`. For example, a hash beginning `$2a$14$` must be stored as
+`$$2a$$14$$`. Caddy receives the original single-dollar hash inside the container.
+
 Set these values only in the ignored `.env` file:
 
 ```dotenv
 PUBLIC_HOSTNAME=mri-demo.example.org
 CADDY_ACME_EMAIL=operator@example.org
 PUBLIC_AUTH_USER=demo
-PUBLIC_AUTH_PASSWORD_HASH=$2a$14$...
+PUBLIC_AUTH_PASSWORD_HASH=$$2a$$14$$...
 PUBLIC_UPLOAD_MAX_SIZE=2GB
 ```
 
@@ -148,6 +152,8 @@ Alert rules: `configs/prometheus-alerts.yml` (8 rules; see [learn/L20](learn/L20
 | BraTS job `INVALID_INPUT` | missing sequence, grids differ, or not 1 mm (see message) |
 | OHIF returns 502 on `/dicom-web` after Orthanc was recreated | fixed: the proxy re-resolves `orthanc` via Docker DNS (F-24); if it recurs, `compose up -d --force-recreate ohif` |
 | OHIF shows no studies | check `curl localhost:3030/dicom-web/studies`; verify `ORTHANC_BASIC_AUTH` in `.env` |
+| Public HTTPS shows another proxy's default certificate or 404 | another gateway (for example Traefik) owns ports 80/443; remove that interception or route the public hostname and raw 80/443 traffic to this Caddy service before TLS acceptance |
+| Compose warns that part of the password hash is an unset variable | the bcrypt `$` characters were not escaped; store each one as `$$` in `.env` |
 | GPU OOM | lower concurrency (one job per worker already), use `mode: fast`, or check other GPU tenants with `nvidia-smi` |
 
 ## 8.9 Upgrading a model or its configuration

@@ -25,3 +25,12 @@ def test_only_caddy_publishes_standard_web_ports():
     assert '"${PUBLIC_BIND_ADDR:-0.0.0.0}:443:443"' in compose
     assert compose.count(":80:80") == 1
     assert compose.count(":443:443") == 2  # TCP and HTTP/3 UDP, both Caddy.
+
+
+def test_password_hash_escaping_is_documented():
+    env_example = (ROOT / ".env.example").read_text()
+    operations = (ROOT / "docs" / "08-operations.md").read_text()
+
+    assert "Double every $ as $$" in env_example
+    assert "PUBLIC_AUTH_PASSWORD_HASH=$$2a$$14$$..." in operations
+    assert "Docker Compose interprets single-dollar sequences" in operations
