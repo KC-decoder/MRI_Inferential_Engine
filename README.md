@@ -23,38 +23,38 @@ Two complementary paths share the same operational foundation:
 | Brain-tumor segmentation | T1, post-contrast T1, T2, and FLAIR NIfTI volumes | Tumor-region segmentation, volumes, engineering validation, and evidence package |
 | Hospital imaging integration | DICOM MRI study received through Orthanc | TotalSegmentator MRI output, quantitative measurements, DICOM SEG/SR, and viewer handoff |
 
-The starting point is deliberately familiar: a researcher can select a BraTS subject folder, while a hospital system can send DICOM through Orthanc. The platform checks what arrived, resolves the MRI sequences, and routes the study to the appropriate GPU worker instead of asking the user to understand the services behind it.
+The starting point is deliberately familiar: a researcher selects one BraTS subject folder, while a hospital system can send DICOM through Orthanc. The workspace identifies the four required MRI sequences—T1, post-contrast T1, T2, and FLAIR—and presents the resolved inputs before inference begins. The same screen also exposes the separate TotalSegmentator route for a 3D NIfTI volume or DICOM series.
 
-*[Screenshot placeholder — subject-folder upload and DICOM intake]*
+![MRI study upload workspace with BraTS and TotalSegmentator routes](docs/assets/upload-workspace.png)
 
----
-
-The result is more than a colored mask. The workspace brings the segmentation, measured tumor volumes, processing time, validation scores, and review status onto one page. The model can finish its work automatically, but a person still owns the decision to accept or correct the result.
-
-*[Screenshot placeholder — inference results and quantitative measurements]*
+*One subject folder becomes one governed analysis request; sequence names are resolved by the platform rather than by file order.*
 
 ---
 
-Each result carries its own receipt. The platform records the source-code revision, container image, model configuration, input and output checksums, dataset version, GPU, and MLflow run that produced it. That makes it possible to investigate a result later and distinguish a repeatable engineering test from clinical approval.
+The result is more than a colored mask. The evidence workspace brings measured tumor volumes, processing time, engineering-validation scores, tracking status, and review state onto one page. It also preserves the identifiers needed to reproduce the output: model release, configuration hash, platform commit, container image, dataset evidence, checksums, and MLflow run. The model can complete inference and validation automatically, while the visible `PENDING_REVIEW` state keeps human review as a separate release decision.
 
-*[Screenshot placeholder — MLflow run and provenance evidence]*
+![BraTS inference results with measurements, validation scores, and review status](docs/assets/inference-results.png)
+
+*This run passed its engineering smoke gate and produced quantitative evidence, but it remains explicitly awaiting human review.*
 
 ---
 
-The same workflow is operated like a real service rather than a one-off notebook. CI checks every proposed change, deployment is gated to the GPU server, and Grafana shows the health of the API, workers, containers, host, and GPUs. Caddy provides the authenticated security boundary; the final public hostname and trusted certificate remain part of the network handoff.
+The same workflow is operated like a service rather than a one-off notebook. Grafana makes GPU utilization, memory consumption, temperature, power, and API activity visible during the demonstration, while Prometheus watches the API, workers, containers, and host. CI checks proposed changes, deployment is gated to the GPU server, and Caddy provides the authenticated security boundary; the final public hostname and trusted certificate remain part of the network handoff.
 
-*[Screenshot placeholder — Grafana operations dashboard and deployment check]*
+![Grafana dashboard showing live GPU and API telemetry](docs/assets/operations-dashboard.png)
+
+*Live telemetry shows that inference is running on the intended GPU infrastructure and that the surrounding service remains observable.*
 
 | Working-demo statistic | Observed result |
 | --- | ---: |
 | MRI volumes resolved from one BraTS subject folder | 4 |
-| BRATS_002 end-to-end processing time | 1.47 s |
-| BRATS_002 whole-tumor Dice score | 0.9203 |
-| BRATS_002 tumor-core Dice score | 0.8497 |
-| BRATS_002 enhancing-tumor Dice score | 0.8729 |
+| BRATS_003 end-to-end processing time | 1.72 s |
+| BRATS_003 whole-tumor Dice score | 0.9154 |
+| BRATS_003 tumor-core Dice score | 0.9311 |
+| BRATS_003 enhancing-tumor Dice score | 0.9219 |
 | Output regions measured automatically | 6 |
 
-These figures are from the governed BRATS_002 engineering smoke test on the current GPU demonstration environment. They describe a reproducibility test, not clinical performance or a clinical-validation claim.
+These figures are visible in the governed BRATS_003 website run shown above. They describe one engineering smoke test in the current GPU demonstration environment, not clinical performance or a clinical-validation claim.
 
 ## Platform at a glance
 
