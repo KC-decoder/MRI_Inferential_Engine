@@ -1,0 +1,25 @@
+{
+	email {$CADDY_ACME_EMAIL}
+	admin 127.0.0.1:2019
+}
+
+{$PUBLIC_HOSTNAME} {
+	encode zstd gzip
+
+	handle /gateway-health {
+		respond "ok" 200
+	}
+
+	handle {
+		reverse_proxy api:8100 {
+			health_uri /health
+			health_interval 15s
+			health_timeout 5s
+		}
+	}
+
+	log {
+		output stdout
+		format json
+	}
+}

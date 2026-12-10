@@ -38,6 +38,8 @@ jobs:
           test -z "$(git -C "$MRI_DEPLOY_DIR" status --porcelain)"
           git -C "$MRI_DEPLOY_DIR" fetch "$GITHUB_WORKSPACE" "$DEPLOY_SHA"
           git -C "$MRI_DEPLOY_DIR" merge-base --is-ancestor HEAD FETCH_HEAD
+          grep -qE '^PUBLIC_HOSTNAME=.+$' "$MRI_DEPLOY_DIR/.env"
+          grep -qE '^CADDY_ACME_EMAIL=.+$' "$MRI_DEPLOY_DIR/.env"
 
       - name: Build exact commit image
         run: |
@@ -83,7 +85,7 @@ jobs:
           rollback() {
             cp "$backup" .env
             docker compose --env-file .env --file docker-compose.yml \
-              up -d --no-deps --force-recreate api worker-brats validation-worker
+              up -d --force-recreate api worker-brats validation-worker caddy
           }
           trap rollback ERR
           sed -i "s|^PLATFORM_IMAGE_TAG=.*|PLATFORM_IMAGE_TAG=$tag|" .env
@@ -91,7 +93,7 @@ jobs:
           sed -i "s|^PLATFORM_IMAGE_ID=.*|PLATFORM_IMAGE_ID=$image_id|" .env
           docker compose --env-file .env --file docker-compose.yml config --quiet
           docker compose --env-file .env --file docker-compose.yml \
-            up -d --no-deps --force-recreate api worker-brats validation-worker
+            up -d --force-recreate api worker-brats validation-worker caddy
           for _ in $(seq 1 18); do
             if curl -fsS http://127.0.0.1:8100/health >/dev/null \
               && docker compose --env-file .env --file docker-compose.yml \
@@ -99,7 +101,8 @@ jobs:
                 | grep -q '^mri_validation_worker_up 1' \
               && docker compose --env-file .env --file docker-compose.yml \
                 exec -T worker-brats curl -fsS http://127.0.0.1:9101/metrics \
-                | grep -q 'mri_worker_model_loaded.*monai_brats_mri.*1'; then
+                | grep -q 'mri_worker_model_loaded.*monai_brats_mri.*1' \
+              && test "$(docker inspect --format '{{.State.Health.Status}}' mri-platform-caddy-1)" = healthy; then
               rm -f "$backup"
               trap - ERR
               exit 0
@@ -113,6 +116,6 @@ jobs:
         run: |
           cd "$MRI_DEPLOY_DIR"
           docker compose --env-file .env --file docker-compose.yml \
-            ps api worker-brats validation-worker
+            ps caddy api worker-brats validation-worker
           printf 'Deployed commit: %s\nImage tag: mri-platform:%s\n' \
             "$DEPLOY_SHA" "${DEPLOY_SHA:0:12}" >> "$GITHUB_STEP_SUMMARY"
