@@ -78,6 +78,63 @@ def _inference_job(connection, study_id="study-1"):
     return job
 
 
+def test_totalseg_job_uses_server_selected_eligible_dicom_series(api_client):
+    client, connection = api_client
+    db.add_study(
+        connection,
+        "hospital-study",
+        "dicom",
+        [
+            {
+                "series_uid": "eligible-series",
+                "modality": "MR",
+                "eligible_for_totalseg": True,
+            },
+            {
+                "series_uid": "localizer-series",
+                "modality": "MR",
+                "eligible_for_totalseg": False,
+                "exclusion_reasons": ["localizer_or_scout"],
+            },
+        ],
+        study_uid="study-uid",
+        meta={"dicom_intake": {"selected_series_uid": "eligible-series"}},
+    )
+
+    response = client.post(
+        "/inference/jobs",
+        json={"study_id": "hospital-study", "model_id": "totalsegmentator_mri"},
+    )
+
+    assert response.status_code == 202
+    assert response.json()["params"]["series_uids"] == ["eligible-series"]
+
+
+def test_totalseg_job_rejects_study_without_eligible_dicom_series(api_client):
+    client, connection = api_client
+    db.add_study(
+        connection,
+        "localizer-only",
+        "dicom",
+        [{
+            "series_uid": "localizer-series",
+            "modality": "MR",
+            "eligible_for_totalseg": False,
+            "exclusion_reasons": ["localizer_or_scout"],
+        }],
+        study_uid="study-uid-2",
+        meta={"dicom_intake": {"selected_series_uid": None}},
+    )
+
+    response = client.post(
+        "/inference/jobs",
+        json={"study_id": "localizer-only", "model_id": "totalsegmentator_mri"},
+    )
+
+    assert response.status_code == 422
+    assert response.json()["detail"]["code"] == "NO_ELIGIBLE_DICOM_SERIES"
+
+
 def test_validation_endpoint_rejects_unknown_inference_job(api_client):
     client, _ = api_client
 

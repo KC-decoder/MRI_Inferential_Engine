@@ -18,6 +18,32 @@ x-app: &app
       condition: service_healthy
 
 services:
+  caddy:
+    image: caddy:2.10.2-alpine
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      PUBLIC_HOSTNAME: ${PUBLIC_HOSTNAME}
+      CADDY_ACME_EMAIL: ${CADDY_ACME_EMAIL}
+      PUBLIC_AUTH_USER: ${PUBLIC_AUTH_USER}
+      PUBLIC_AUTH_PASSWORD_HASH: ${PUBLIC_AUTH_PASSWORD_HASH}
+      PUBLIC_UPLOAD_MAX_SIZE: ${PUBLIC_UPLOAD_MAX_SIZE:-2GB}
+    volumes:
+      - ./configs/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    ports:
+      - "${PUBLIC_BIND_ADDR:-0.0.0.0}:80:80"
+      - "${PUBLIC_BIND_ADDR:-0.0.0.0}:443:443"
+      - "${PUBLIC_BIND_ADDR:-0.0.0.0}:443:443/udp"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:2019/config/"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
   orthanc:
     image: orthancteam/orthanc:26.11.1
     environment:
@@ -194,6 +220,8 @@ services:
     restart: unless-stopped
 
 volumes:
+  caddy-data:
+  caddy-config:
   orthanc-db:
   grafana-data:
 networks:
