@@ -2,6 +2,8 @@
 data/**
 !data/manifests/
 !data/manifests/**
+!data/processed/
+!data/processed/*.dvc
 *.nii
 *.nii.gz
 *.dcm
@@ -68,6 +70,9 @@ htmlcov/
 data/**
 !data/manifests/
 !data/manifests/**
+!data/processed/
+data/processed/**
+!data/processed/*.dvc
 *.nii
 *.nii.gz
 *.dcm
@@ -129,3 +134,4 @@ htmlcov/
 .DS_Store
 .vscode/
 .idea/
+.venv*/

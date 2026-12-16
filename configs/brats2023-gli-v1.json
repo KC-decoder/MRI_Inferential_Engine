@@ -1,0 +1,15 @@
+{
+  "schema_version": "1.0",
+  "dataset_id": "brats2023-gli-training-v1",
+  "archive_sha256": "e1f6b0ff1320dcf2fc1d472cdf823190446783701f2dd705ac3b4c14a2a97d3f",
+  "mapping_sha256": "abbd36ad733e66dfc4c4ba036f12ba8b6e2b554bcca80cc7574863cf61482ba4",
+  "subject_count": 1251,
+  "modalities": ["t1n", "t1c", "t2w", "t2f", "seg"],
+  "shape": [240, 240, 155],
+  "spacing_mm": [1.0, 1.0, 1.0],
+  "segmentation_labels": [0, 1, 2, 3],
+  "split_seed": 20231211,
+  "split_targets": {"train": 0.70, "validation": 0.15, "test": 0.15},
+  "split_group": "originating_site",
+  "historical_holdout_rule": "exclude subjects mapped to BraTS2018 from model-development partitions"
+}

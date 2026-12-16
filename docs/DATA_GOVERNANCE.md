@@ -1,13 +1,11 @@
-# Data governance
+# BraTS 2023 GLI data governance
 
-This repository contains code, configuration, manifests and aggregate experiment evidence. It must not contain patient images, research-image volumes, segmentation labels, credentials, private keys or model checkpoints.
+The governed source is the ASNR-MICCAI BraTS 2023 Adult Glioma training archive obtained from Synapse under the applicable post-challenge terms. Raw archives, extracted NIfTI volumes, credentials, checkpoints, and derived private artifacts remain outside Git. Git contains only configuration, code, aggregate metadata, deterministic split assignments, and cryptographic evidence needed to reproduce the preparation process.
 
-Downloaded datasets remain under `data/incoming/` until their license, archive checksum and structure are verified. Verified datasets are registered with DVC. Git records only DVC pointer files, governed manifests and non-sensitive aggregate metadata.
+The source archive SHA-256 is `e1f6b0ff1320dcf2fc1d472cdf823190446783701f2dd705ac3b4c14a2a97d3f`. The lineage workbook SHA-256 is `abbd36ad733e66dfc4c4ba036f12ba8b6e2b554bcca80cc7574863cf61482ba4`. Preparation must stop if either digest differs from the values in `configs/brats2023-gli-v1.json`.
 
-Every governed subject must have a stable pseudonymous identifier, source-dataset identifier, modality inventory, file checksums and an assigned experiment split. A subject may belong to exactly one of training, validation or testing. Federated site assignment must not change this split.
+Each manifest record identifies one subject, its originating-site group, five required modalities, per-file SHA-256 digests, NIfTI geometry, label values, and historical BraTS identifiers. The manifest intentionally contains no direct patient identifiers. Dataset access remains governed by the source terms even though the challenge identifiers are de-identified.
 
-Before BraTS 2021 is described as unseen evaluation data, its subject identifiers and documented lineage must be audited against the earlier BraTS data used to train the upstream model.
+All subjects mapped to BraTS 2018 are excluded from model-development partitions. This prevents an older cohort that may have influenced the upstream model from being presented as unseen evaluation evidence. Remaining subjects are partitioned by originating site: one site may appear in exactly one of train, validation, or held-out test. This is stricter than a random subject split and tests cross-site generalization without leaking institutional acquisition patterns.
 
-Site-local images and labels must not leave their assigned site during a federated experiment. Only approved model parameters, aggregate metrics and operational metadata may be transmitted to the aggregator.
-
-No trained checkpoint may be promoted into the inference platform without reproducible evaluation evidence, complete provenance and explicit human approval. This project is for engineering and research evaluation and does not establish clinical validity.
+The raw and extracted datasets should later be registered with DVC or an equivalent access-controlled object store. Git versions the DVC pointer, manifest, split policy, and split assignment; the protected remote stores the actual medical images.
