@@ -1,0 +1,29 @@
+{
+  "schema_version": "1.0",
+  "experiment_id": "brats2023-segresnet-centralized-v1",
+  "dataset": {
+    "manifest": "data/manifests/brats2023-gli-v1/manifest.json",
+    "splits": "data/manifests/brats2023-gli-v1/splits.json",
+    "modality_order": ["t1n", "t1c", "t2w", "t2f"],
+    "target_channels": ["TC", "WT", "ET"]
+  },
+  "model": {
+    "architecture": "SegResNet",
+    "spatial_dims": 3,
+    "in_channels": 4,
+    "out_channels": 3,
+    "init_filters": 16,
+    "dropout_prob": 0.2
+  },
+  "training": {
+    "epochs": 300,
+    "learning_rate": 0.0001,
+    "optimizer": "Adam",
+    "loss": "DiceLoss",
+    "amp": true,
+    "seed": 20231211,
+    "crop_size": [128, 128, 128],
+    "smoke_crop_size": [64, 64, 64],
+    "smoke_steps": 1
+  }
+}
