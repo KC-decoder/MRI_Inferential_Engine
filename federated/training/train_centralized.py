@@ -1,13 +1,17 @@
+
 #!/usr/bin/env python3
 """Reproducible MONAI SegResNet baseline for governed BraTS 2023 data."""
 from __future__ import annotations
 
+import re
+import os
 import argparse
 import hashlib
 import json
 import random
 import subprocess
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 import nibabel as nib
@@ -25,13 +29,15 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
-def repository_commit() -> str | None:
-    try:
-        return subprocess.check_output(
-            ["git", "rev-parse", "HEAD"], text=True, stderr=subprocess.DEVNULL
-        ).strip()
-    except (OSError, subprocess.CalledProcessError):
-        return None
+def repository_commit() -> str:
+    commit = os.environ.get("FEDERATED_GIT_COMMIT", "").strip()
+
+    if not re.fullmatch(r"[0-9a-f]{40}", commit):
+        raise RuntimeError(
+            "FEDERATED_GIT_COMMIT must contain the full 40-character Git commit"
+        )
+
+    return commit
 
 
 def load_subjects(manifest_path: Path) -> dict[str, dict]:
@@ -96,6 +102,69 @@ def build_model(config: dict) -> SegResNet:
     )
 
 
+def log_event(event: str, **fields) -> None:
+    """Emit compact, machine-readable progress without delaying terminal output."""
+    payload = {
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "event": event,
+        **fields,
+    }
+    print(json.dumps(payload, default=float), flush=True)
+
+
+def dice_scores(logits: torch.Tensor, target: torch.Tensor) -> dict[str, float]:
+    """Compute bounded per-region Dice scores for BraTS TC, WT, and ET."""
+    prediction = torch.sigmoid(logits) >= 0.5
+    reference = target >= 0.5
+    scores: dict[str, float] = {}
+    for index, name in enumerate(("TC", "WT", "ET")):
+        predicted = prediction[:, index]
+        expected = reference[:, index]
+        intersection = torch.logical_and(predicted, expected).sum().item()
+        total = predicted.sum().item() + expected.sum().item()
+        scores[name] = 1.0 if total == 0 else 2.0 * intersection / total
+    scores["mean_dice"] = sum(scores.values()) / 3.0
+    return scores
+
+
+def validate_model(
+    model: torch.nn.Module,
+    validation_ids: list[str],
+    subjects: dict[str, dict],
+    crop_size: tuple[int, int, int],
+    device: torch.device,
+    use_amp: bool,
+    epoch: int,
+) -> dict[str, float | int]:
+    """Evaluate a deterministic, explicitly bounded validation subset."""
+    if not validation_ids:
+        raise ValueError("validation split is empty")
+
+    totals = {"TC": 0.0, "WT": 0.0, "ET": 0.0, "mean_dice": 0.0}
+    model.eval()
+    with torch.no_grad():
+        for case_index, subject_id in enumerate(validation_ids, start=1):
+            image, target = load_case(subjects[subject_id], crop_size)
+            image, target = image.to(device), target.to(device)
+            with torch.autocast(device_type=device.type, enabled=use_amp):
+                scores = dice_scores(model(image), target)
+            for name, value in scores.items():
+                totals[name] += value
+            log_event(
+                "validation_case",
+                epoch=epoch,
+                case=case_index,
+                cases=len(validation_ids),
+                subject_id=subject_id,
+                **scores,
+            )
+    model.train()
+
+    result = {name: value / len(validation_ids) for name, value in totals.items()}
+    result["case_count"] = len(validation_ids)
+    return result
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--config", type=Path, required=True)
@@ -117,6 +186,10 @@ def main() -> None:
         torch.cuda.manual_seed_all(seed)
 
     device = torch.device(args.device)
+    if device.type == "cuda" and not torch.cuda.is_available():
+        raise RuntimeError(
+            f"CUDA device requested but unavailable: {args.device}"
+        )
     model = build_model(config).to(device)
     optimizer = torch.optim.Adam(model.parameters(), lr=config["training"]["learning_rate"])
     loss_function = DiceLoss(sigmoid=True)
@@ -128,12 +201,56 @@ def main() -> None:
     epochs = 1 if args.mode == "smoke" else int(config["training"]["epochs"])
     max_steps = int(config["training"]["smoke_steps"]) if args.mode == "smoke" else None
 
+    training_config = config["training"]
+    validation_limit = int(
+        training_config["smoke_validation_cases"]
+        if args.mode == "smoke"
+        else training_config["validation_cases"]
+    )
+    validation_ids = splits["subjects"]["validation"][:validation_limit]
+    if not validation_ids:
+        raise ValueError("validation split is empty")
+    validation_every = max(
+        1, int(training_config["validation_every_epochs"])
+    )
+    log_every = max(1, int(training_config["log_every_steps"]))
+    checkpoint_metric = training_config["checkpoint_metric"]
+    args.output_dir.mkdir(parents=True, exist_ok=True)
+    checkpoint = args.output_dir / "model.pt"
+    gpu_name = (
+        torch.cuda.get_device_name(device)
+        if device.type == "cuda"
+        else None
+    )
+
     started = time.time()
     losses: list[float] = []
     used_subjects: list[str] = []
+    training_history: list[dict] = []
+    validation_history: list[dict] = []
+    best_metric = float("-inf")
+    best_epoch: int | None = None
     model.train()
     steps = 0
-    for _epoch in range(epochs):
+    epochs_completed = 0
+
+    log_event(
+        "run_started",
+        mode=args.mode,
+        device=str(device),
+        gpu=gpu_name,
+        epochs=epochs,
+        training_subjects=len(training_ids),
+        validation_cases=len(validation_ids),
+        crop_size=list(crop_size),
+        amp=use_amp,
+        seed=seed,
+    )
+
+    for epoch in range(1, epochs + 1):
+        epoch_started = time.time()
+        epoch_losses: list[float] = []
+        log_event("epoch_started", epoch=epoch, epochs=epochs)
         for subject_id in training_ids:
             image, target = load_case(subjects[subject_id], crop_size)
             image, target = image.to(device), target.to(device)
@@ -144,31 +261,114 @@ def main() -> None:
             scaler.scale(loss).backward()
             scaler.step(optimizer)
             scaler.update()
-            losses.append(float(loss.detach().cpu()))
+            loss_value = float(loss.detach().cpu())
+            losses.append(loss_value)
+            epoch_losses.append(loss_value)
             used_subjects.append(subject_id)
             steps += 1
+            if steps % log_every == 0:
+                log_event(
+                    "training_step",
+                    epoch=epoch,
+                    epochs=epochs,
+                    step=steps,
+                    subject_id=subject_id,
+                    loss=loss_value,
+                    learning_rate=optimizer.param_groups[0]["lr"],
+                )
             if max_steps is not None and steps >= max_steps:
                 break
-        if max_steps is not None and steps >= max_steps:
+
+        epochs_completed = epoch
+        training_record = {
+            "epoch": epoch,
+            "steps": len(epoch_losses),
+            "mean_loss": float(np.mean(epoch_losses)),
+            "duration_seconds": time.time() - epoch_started,
+        }
+        training_history.append(training_record)
+        log_event("epoch_completed", **training_record)
+
+        reached_smoke_limit = (
+            max_steps is not None and steps >= max_steps
+        )
+        should_validate = (
+            epoch % validation_every == 0
+            or epoch == epochs
+            or reached_smoke_limit
+        )
+        if should_validate:
+            validation_started = time.time()
+            validation = validate_model(
+                model,
+                validation_ids,
+                subjects,
+                crop_size,
+                device,
+                use_amp,
+                epoch,
+            )
+            validation_record = {
+                "epoch": epoch,
+                **validation,
+                "duration_seconds": time.time() - validation_started,
+            }
+            validation_history.append(validation_record)
+            log_event("validation_completed", **validation_record)
+
+            current_metric = float(validation[checkpoint_metric])
+            if current_metric > best_metric:
+                best_metric = current_metric
+                best_epoch = epoch
+                torch.save(
+                    {
+                        "model": model.state_dict(),
+                        "optimizer": optimizer.state_dict(),
+                        "steps": steps,
+                        "epoch": epoch,
+                        "checkpoint_metric": checkpoint_metric,
+                        "checkpoint_value": current_metric,
+                    },
+                    checkpoint,
+                )
+                log_event(
+                    "checkpoint_saved",
+                    epoch=epoch,
+                    metric=checkpoint_metric,
+                    value=current_metric,
+                    path=str(checkpoint),
+                )
+
+        if reached_smoke_limit:
             break
 
-    args.output_dir.mkdir(parents=True, exist_ok=True)
-    checkpoint = args.output_dir / "model.pt"
-    torch.save({"model": model.state_dict(), "optimizer": optimizer.state_dict(), "steps": steps}, checkpoint)
+    if best_epoch is None or not checkpoint.is_file():
+        raise RuntimeError(
+            "training completed without a validation checkpoint"
+        )
     evidence = {
-        "schema_version": "1.0",
+        "schema_version": "1.1",
         "experiment_id": config["experiment_id"],
         "run_kind": "pipeline_integration_smoke" if args.mode == "smoke" else "centralized_baseline_training",
         "scientific_result": args.mode == "full",
         "mode": args.mode,
         "steps": steps,
+        "epochs_completed": epochs_completed,
         "epochs_requested": config["training"]["epochs"],
         "subjects_used": used_subjects,
         "losses": losses,
         "final_loss": losses[-1],
+        "training_history": training_history,
+        "validation_history": validation_history,
+        "best_checkpoint": {
+            "path": str(checkpoint),
+            "metric": checkpoint_metric,
+            "value": best_metric,
+            "epoch": best_epoch,
+        },
         "duration_seconds": time.time() - started,
         "device": str(device),
-        "gpu": torch.cuda.get_device_name(device) if device.type == "cuda" else None,
+        "gpu": gpu_name,
         "torch_version": torch.__version__,
         "monai_version": __import__("monai").__version__,
         "repository_commit": repository_commit(),
@@ -181,6 +381,18 @@ def main() -> None:
     }
     evidence_path = args.output_dir / "evidence.json"
     evidence_path.write_text(json.dumps(evidence, indent=2) + "\n")
+    log_event(
+        "run_completed",
+        mode=args.mode,
+        steps=steps,
+        epochs_completed=epochs_completed,
+        final_loss=losses[-1],
+        best_metric=checkpoint_metric,
+        best_metric_value=best_metric,
+        best_epoch=best_epoch,
+        duration_seconds=evidence["duration_seconds"],
+        evidence_path=str(evidence_path),
+    )
     print(json.dumps(evidence, indent=2))
 
 
