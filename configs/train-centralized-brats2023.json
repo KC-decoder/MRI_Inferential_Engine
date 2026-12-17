@@ -24,6 +24,11 @@
     "seed": 20231211,
     "crop_size": [128, 128, 128],
     "smoke_crop_size": [64, 64, 64],
-    "smoke_steps": 1
+    "smoke_steps": 1,
+    "log_every_steps": 1,
+    "validation_every_epochs": 1,
+    "validation_cases": 8,
+    "smoke_validation_cases": 1,
+    "checkpoint_metric": "mean_dice"
   }
 }
