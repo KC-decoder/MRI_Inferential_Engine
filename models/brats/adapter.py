@@ -33,7 +33,7 @@ REGIONS = {"TC": (1, 4), "WT": (1, 2, 4), "ET": (4,)}
 
 class BratsSegResNet(BaseMRIModel):
     model_id = "monai_brats_mri"
-    adapter_version = "1.0.0"
+    adapter_version = "1.0.1"
 
     def __init__(self, config: dict):
         super().__init__(config)
@@ -166,7 +166,7 @@ class BratsSegResNet(BaseMRIModel):
         x = inputs["x"].to(self.device)
         logits = self._sliding(x)
         prob = torch.sigmoid(logits.float())[0]
-        return {**inputs, "mask": (prob > 0.5).cpu().numpy()}
+        return {**inputs, "mask": (prob >= 0.5).cpu().numpy()}
 
     def postprocess(self, prediction) -> SegmentationResult:
         m = prediction["mask"]  # TC, WT, ET
