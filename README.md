@@ -12,7 +12,24 @@ Medical images, labels, credentials, private keys, checkpoints and local experim
 
 ## Current foundation
 
-The official MONAI training, evaluation and inference configurations have been downloaded from their pinned upstream revision and verified against the recorded SHA-256 checksums. Training and federated orchestration have not yet been implemented.
+The official MONAI training, evaluation and inference configurations have been downloaded from their pinned upstream revision and verified against the recorded SHA-256 checksums. The centralized training scaffold and a versioned input/output contract are implemented. MRI inputs now follow the pinned MONAI sequence order and normalization; validation uses full-volume sliding-window inference without reference-guided crops. Verified pretrained initialization is implemented and required by the trainer; it verifies the pinned checkpoint digest and strictly checks every loaded state tensor. Federated orchestration is not yet implemented. Existing saved checkpoints are smoke-test artifacts from the earlier contract and must not be reused as fine-tuning baselines.
+
+See `docs/PIPELINE_CONTRACT.md` for the contract, inference-adapter audit, label conversion, verification commands, and remaining recipe differences.
+
+## Verify pretrained initialization (no training)
+
+On `mri-gpu`, from this repository:
+
+```bash
+bash scripts/verify_pretrained_initialization.sh
+cat artifacts/pretrained-initialization/verification.json
+```
+
+This uses an isolated container, the existing local bundle, and a training-partition
+case. It checks FP32 and FP16 full-volume prediction agreement with the actual
+inference adapter, verifies unchanged model state, and records zero optimizer steps.
+It does not restart services, download weights, or evaluate the held-out test set.
+See `docs/PRETRAINED_INITIALIZATION.md` for prerequisites and overrides.
 
 ## Planned execution path
 

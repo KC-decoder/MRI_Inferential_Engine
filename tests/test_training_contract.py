@@ -69,10 +69,12 @@ def test_training_contract_matches_upstream_segresnet():
         "out_channels": 3,
         "init_filters": 16,
         "dropout_prob": 0.2,
+        "blocks_down": [1, 2, 2, 4],
+        "blocks_up": [1, 1, 1],
     }
     assert CONFIG["training"]["epochs"] == 300
     assert CONFIG["training"]["learning_rate"] == 0.0001
-    assert CONFIG["dataset"]["modality_order"] == ["t1n", "t1c", "t2w", "t2f"]
+    assert CONFIG["dataset"]["modality_order"] == ["t1c", "t1n", "t2w", "t2f"]
     assert CONFIG["training"]["validation_cases"] == 8
     assert CONFIG["training"]["smoke_validation_cases"] == 1
     assert CONFIG["training"]["checkpoint_metric"] == "mean_dice"

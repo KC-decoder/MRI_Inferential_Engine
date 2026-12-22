@@ -9,16 +9,27 @@ import argparse
 import hashlib
 import json
 import random
-import subprocess
+import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-import nibabel as nib
 import numpy as np
 import torch
 from monai.losses import DiceLoss
 from monai.networks.nets import SegResNet
+
+# Preserve both module and direct-script invocation from the repository root.
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from federated.training.pipeline_contract import (
+    load_contract, load_image_case, load_reference, reference_channels,
+    validate_dataset_config,
+)
+
+from federated.training.pretrained import initialize_from_config
+from federated.training.prediction import predict_full_volume
 
 
 def sha256_file(path: Path) -> str:
@@ -49,20 +60,9 @@ def load_subjects(manifest_path: Path) -> dict[str, dict]:
     }
 
 
-def normalize(volume: np.ndarray) -> np.ndarray:
-    result = volume.astype(np.float32, copy=True)
-    foreground = result != 0
-    if foreground.any():
-        values = result[foreground]
-        result[foreground] = (values - values.mean()) / max(float(values.std()), 1e-8)
-    return result
-
-
 def target_channels(labels: np.ndarray) -> np.ndarray:
-    """Return MONAI BraTS channels: tumor core, whole tumor, enhancing tumor."""
-    return np.stack(
-        [np.isin(labels, (1, 3)), labels > 0, labels == 3], axis=0
-    ).astype(np.float32)
+    """BraTS 2023 labels to pinned MONAI TC/WT/ET channel semantics."""
+    return reference_channels(labels, load_contract())
 
 
 def crop_or_pad(
@@ -81,14 +81,14 @@ def crop_or_pad(
     return np.pad(image_crop, padding), np.pad(target_crop, padding)
 
 
-def load_case(subject: dict, crop_size: tuple[int, int, int]) -> tuple[torch.Tensor, torch.Tensor]:
-    root = Path.cwd()
-    channels = []
-    for modality in ("t1n", "t1c", "t2w", "t2f"):
-        channels.append(normalize(np.asarray(nib.load(root / subject["modalities"][modality]["path"]).dataobj)))
-    labels = np.asarray(nib.load(root / subject["modalities"]["seg"]["path"]).dataobj).astype(np.uint8)
-    image, target = crop_or_pad(np.stack(channels), target_channels(labels), crop_size)
-    return torch.from_numpy(image).unsqueeze(0), torch.from_numpy(target).unsqueeze(0)
+def load_training_case(
+    subject: dict, config: dict, contract: dict, crop_size: tuple[int, int, int],
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Only training patches may be positioned using reference masks."""
+    image, geometry = load_image_case(subject, config, contract)
+    target = load_reference(subject, geometry, contract)
+    image_crop, target_crop = crop_or_pad(image[0].numpy(), target[0].numpy(), crop_size)
+    return torch.from_numpy(image_crop).unsqueeze(0), torch.from_numpy(target_crop).unsqueeze(0)
 
 
 def build_model(config: dict) -> SegResNet:
@@ -99,6 +99,8 @@ def build_model(config: dict) -> SegResNet:
         out_channels=model["out_channels"],
         init_filters=model["init_filters"],
         dropout_prob=model["dropout_prob"],
+        blocks_down=tuple(model["blocks_down"]),
+        blocks_up=tuple(model["blocks_up"]),
     )
 
 
@@ -114,7 +116,7 @@ def log_event(event: str, **fields) -> None:
 
 def dice_scores(logits: torch.Tensor, target: torch.Tensor) -> dict[str, float]:
     """Compute bounded per-region Dice scores for BraTS TC, WT, and ET."""
-    prediction = torch.sigmoid(logits) >= 0.5
+    prediction = torch.sigmoid(logits.float()) >= 0.5
     reference = target >= 0.5
     scores: dict[str, float] = {}
     for index, name in enumerate(("TC", "WT", "ET")):
@@ -131,34 +133,41 @@ def validate_model(
     model: torch.nn.Module,
     validation_ids: list[str],
     subjects: dict[str, dict],
-    crop_size: tuple[int, int, int],
+    config: dict,
+    contract: dict,
     device: torch.device,
     use_amp: bool,
     epoch: int,
 ) -> dict[str, float | int]:
-    """Evaluate a deterministic, explicitly bounded validation subset."""
+    """Score complete volumes; prediction cannot read the reference mask."""
     if not validation_ids:
         raise ValueError("validation split is empty")
 
     totals = {"TC": 0.0, "WT": 0.0, "ET": 0.0, "mean_dice": 0.0}
+    was_training = model.training
     model.eval()
-    with torch.no_grad():
-        for case_index, subject_id in enumerate(validation_ids, start=1):
-            image, target = load_case(subjects[subject_id], crop_size)
-            image, target = image.to(device), target.to(device)
-            with torch.autocast(device_type=device.type, enabled=use_amp):
-                scores = dice_scores(model(image), target)
-            for name, value in scores.items():
-                totals[name] += value
-            log_event(
-                "validation_case",
-                epoch=epoch,
-                case=case_index,
-                cases=len(validation_ids),
-                subject_id=subject_id,
-                **scores,
-            )
-    model.train()
+    try:
+        with torch.no_grad():
+            for case_index, subject_id in enumerate(validation_ids, start=1):
+                subject = subjects[subject_id]
+                image, geometry = load_image_case(subject, config, contract)
+                # Window execution may use the GPU, but full-volume tensors stay on
+                # CPU. No reference mask is opened until prediction is complete.
+                logits = predict_full_volume(model, image, contract, device, use_amp)
+                target = load_reference(subject, geometry, contract)
+                scores = dice_scores(logits, target)
+                for name, value in scores.items():
+                    totals[name] += value
+                log_event(
+                    "validation_case",
+                    epoch=epoch,
+                    case=case_index,
+                    cases=len(validation_ids),
+                    subject_id=subject_id,
+                    **scores,
+                )
+    finally:
+        model.train(was_training)
 
     result = {name: value / len(validation_ids) for name, value in totals.items()}
     result["case_count"] = len(validation_ids)
@@ -173,11 +182,16 @@ def main() -> None:
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--mode", choices=("smoke", "full"), default="smoke")
     parser.add_argument("--device", default="cuda:0")
+    parser.add_argument("--pretrained-checkpoint", type=Path, help="Pinned MONAI model.pt; alternatively set BRATS_PRETRAINED_CHECKPOINT")
     args = parser.parse_args()
 
     config = json.loads(args.config.read_text())
+    contract_path = Path(config["pipeline_contract"])
+    contract = load_contract(contract_path)
+    validate_dataset_config(config, contract)
     splits = json.loads(args.splits.read_text())
     subjects = load_subjects(args.manifest)
+    source_commit = repository_commit()
     seed = int(config["training"]["seed"])
     random.seed(seed)
     np.random.seed(seed)
@@ -190,7 +204,10 @@ def main() -> None:
         raise RuntimeError(
             f"CUDA device requested but unavailable: {args.device}"
         )
-    model = build_model(config).to(device)
+    model = build_model(config)
+    initialization = initialize_from_config(model, config, contract, args.pretrained_checkpoint)
+    log_event("pretrained_initialized", **initialization)
+    model = model.to(device)
     optimizer = torch.optim.Adam(model.parameters(), lr=config["training"]["learning_rate"])
     loss_function = DiceLoss(sigmoid=True)
     use_amp = bool(config["training"]["amp"] and device.type == "cuda")
@@ -252,7 +269,7 @@ def main() -> None:
         epoch_losses: list[float] = []
         log_event("epoch_started", epoch=epoch, epochs=epochs)
         for subject_id in training_ids:
-            image, target = load_case(subjects[subject_id], crop_size)
+            image, target = load_training_case(subjects[subject_id], config, contract, crop_size)
             image, target = image.to(device), target.to(device)
             optimizer.zero_grad(set_to_none=True)
             with torch.autocast(device_type=device.type, enabled=use_amp):
@@ -303,7 +320,8 @@ def main() -> None:
                 model,
                 validation_ids,
                 subjects,
-                crop_size,
+                config,
+                contract,
                 device,
                 use_amp,
                 epoch,
@@ -323,6 +341,7 @@ def main() -> None:
                 torch.save(
                     {
                         "model": model.state_dict(),
+                        "initialization": initialization,
                         "optimizer": optimizer.state_dict(),
                         "steps": steps,
                         "epoch": epoch,
@@ -347,10 +366,18 @@ def main() -> None:
             "training completed without a validation checkpoint"
         )
     evidence = {
-        "schema_version": "1.1",
+        "schema_version": "1.3",
         "experiment_id": config["experiment_id"],
         "run_kind": "pipeline_integration_smoke" if args.mode == "smoke" else "centralized_baseline_training",
-        "scientific_result": args.mode == "full",
+        "scientific_result": False,
+        "initialization": initialization,
+        "pipeline_contract": {
+            "id": contract["contract_id"],
+            "sha256": sha256_file(contract_path),
+            "validation_scope": contract["evaluation"]["scope"],
+            "reference_convention": contract["reference"]["convention"],
+            "export_convention": contract["export"]["convention"],
+        },
         "mode": args.mode,
         "steps": steps,
         "epochs_completed": epochs_completed,
@@ -371,12 +398,15 @@ def main() -> None:
         "gpu": gpu_name,
         "torch_version": torch.__version__,
         "monai_version": __import__("monai").__version__,
-        "repository_commit": repository_commit(),
+        "repository_commit": source_commit,
         "sha256": {
             "config": sha256_file(args.config),
             "manifest": sha256_file(args.manifest),
             "splits": sha256_file(args.splits),
             "checkpoint": sha256_file(checkpoint),
+            "trainer_source": sha256_file(Path(__file__)),
+            "pretrained_source": sha256_file(Path(__file__).with_name("pretrained.py")),
+            "prediction_source": sha256_file(Path(__file__).with_name("prediction.py")),
         },
     }
     evidence_path = args.output_dir / "evidence.json"

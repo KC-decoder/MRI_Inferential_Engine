@@ -1,0 +1,10 @@
+{
+  "schema_version": "1.0",
+  "checkpoint_id": "monai-brats-segresnet-0.5.4",
+  "source": "https://huggingface.co/MONAI/brats_mri_segmentation",
+  "bundle_version": "0.5.4",
+  "revision": "370f7f9d062745fbac445e7fe6d6616d35df04ec",
+  "sha256": "860ccb3f1c21c99d0410ad8a1ac4ef6b8fab60cec0a503b0ba42675741a750ae",
+  "format": "plain_state_dict",
+  "digest_provenance": "Existing inference-platform configs/upstream.lock.json, brats_mri_segmentation.model_pt_sha256; independently checked against both local checkpoint copies before implementation"
+}

@@ -1,0 +1,6 @@
+outs:
+- md5: 1f5aa682f73c44aa225ec837f3c55edd.dir
+  size: 9311
+  nfiles: 4
+  hash: md5
+  path: verification-2026-12-22

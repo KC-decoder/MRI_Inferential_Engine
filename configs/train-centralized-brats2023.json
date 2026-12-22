@@ -1,11 +1,20 @@
 {
-  "schema_version": "1.0",
-  "experiment_id": "brats2023-segresnet-centralized-v1",
+  "schema_version": "1.2",
+  "experiment_id": "brats2023-segresnet-centralized-pretrained-v3",
   "dataset": {
     "manifest": "data/manifests/brats2023-gli-v1/manifest.json",
     "splits": "data/manifests/brats2023-gli-v1/splits.json",
-    "modality_order": ["t1n", "t1c", "t2w", "t2f"],
-    "target_channels": ["TC", "WT", "ET"]
+    "modality_order": [
+      "t1c",
+      "t1n",
+      "t2w",
+      "t2f"
+    ],
+    "target_channels": [
+      "TC",
+      "WT",
+      "ET"
+    ]
   },
   "model": {
     "architecture": "SegResNet",
@@ -13,7 +22,18 @@
     "in_channels": 4,
     "out_channels": 3,
     "init_filters": 16,
-    "dropout_prob": 0.2
+    "dropout_prob": 0.2,
+    "blocks_down": [
+      1,
+      2,
+      2,
+      4
+    ],
+    "blocks_up": [
+      1,
+      1,
+      1
+    ]
   },
   "training": {
     "epochs": 300,
@@ -22,13 +42,26 @@
     "loss": "DiceLoss",
     "amp": true,
     "seed": 20231211,
-    "crop_size": [128, 128, 128],
-    "smoke_crop_size": [64, 64, 64],
+    "crop_size": [
+      128,
+      128,
+      128
+    ],
+    "smoke_crop_size": [
+      64,
+      64,
+      64
+    ],
     "smoke_steps": 1,
     "log_every_steps": 1,
     "validation_every_epochs": 1,
     "validation_cases": 8,
     "smoke_validation_cases": 1,
     "checkpoint_metric": "mean_dice"
+  },
+  "pipeline_contract": "configs/brats-pipeline-contract-v1.json",
+  "initialization": {
+    "kind": "verified_pretrained",
+    "checkpoint_spec": "configs/pretrained-monai-brats-0.5.4.json"
   }
 }
